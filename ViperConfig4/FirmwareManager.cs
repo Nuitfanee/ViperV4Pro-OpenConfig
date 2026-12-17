@@ -1,0 +1,248 @@
+// ============================================================================
+// ViperV4Pro-OpenConfig — 非盈利开源研究项目 / Non-Profit Research Project
+// Original Author: Qiye-Theideamaker
+// Original Repo:   https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig
+// Copyright (c) 2026 Qiye-Theideamaker. All Rights Reserved.
+//
+// 【严禁商用 · 严禁转载 · 允许署名二次开发】
+// 1. 本项目为纯非盈利项目，严禁任何形式的商用、售卖、付费代刷或盈利活动；
+// 2. 未经作者书面授权，严禁原样转载、搬运或二次分发本源码及文档；
+// 3. 允许二次开发，但必须显著注释来源于原作者 Qiye-Theideamaker 及原仓库，
+//    且二次开发产物同样严禁商用盈利。详见仓库根目录 LICENSE。
+//
+// [STRICTLY NON-COMMERCIAL · NO REPOSTING · ATTRIBUTION REQUIRED]
+// Commercial use and unauthorized reposting are prohibited. Derivative works
+// are permitted ONLY with clear attribution to Qiye-Theideamaker & the repo
+// above, and derivative outputs MUST remain non-commercial. See LICENSE.
+// ============================================================================
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace ViperConfig4
+{
+    public class FirmwareRelease
+    {
+        public string Version = "";
+        public string Title = "";
+        public string Date = "";
+        public string Type = "custom";
+        public string FileName = "";
+        public string ExpectedSha256 = "";
+        public List<string> Notes = new List<string>();
+        public string ResolvedPath = "";
+        public bool FileExists;
+        public bool Sha256Valid;
+
+        public override string ToString()
+        {
+            return string.Format("{0}  —  {1}", Version, Title);
+        }
+    }
+
+    public class FirmwareManifest
+    {
+        public string Channel = "";
+        public string OfficialSupportUrl = "https://mysupport.razer.com/app/answers/detail/a_id/20803/";
+        public string OfficialStockVersion = "1.04.01";
+        public string SourceDesc = "";
+        public List<FirmwareRelease> Releases = new List<FirmwareRelease>();
+        public FirmwareRelease Rollback;
+    }
+
+    public static class FirmwareManager
+    {
+        public static int CompareVersion(string a, string b)
+        {
+            int[] pa = ParseVer(a), pb = ParseVer(b);
+            for (int i = 0; i < 3; i++)
+                if (pa[i] != pb[i]) return pa[i].CompareTo(pb[i]);
+            return 0;
+        }
+
+        static int[] ParseVer(string v)
+        {
+            int[] res = new int[3];
+            if (string.IsNullOrEmpty(v)) return res;
+            var m = Regex.Match(v, @"(\d+)\.(\d+)\.(\d+)");
+            if (m.Success)
+            {
+                res[0] = int.Parse(m.Groups[1].Value);
+                res[1] = int.Parse(m.Groups[2].Value);
+                res[2] = int.Parse(m.Groups[3].Value);
+            }
+            return res;
+        }
+
+        public static string FindDefaultPatchDir()
+        {
+            string exeDir = AppDomain.CurrentDomain.BaseDirectory;
+            string[] candidates = new[] {
+                Path.Combine(exeDir, "patched"),
+                Path.GetFullPath(Path.Combine(exeDir, @"..\patched")),
+                exeDir
+            };
+            foreach (string c in candidates)
+                if (Directory.Exists(c) && File.Exists(Path.Combine(c, "firmware_manifest.json")))
+                    return c;
+            foreach (string c in candidates)
+                if (Directory.Exists(c)) return c;
+            return exeDir;
+        }
+
+        public static FirmwareManifest LoadManifest(string customUrlOrPath)
+        {
+            string json = null;
+            string baseDir = FindDefaultPatchDir();
+            string srcDesc = "";
+
+            if (!string.IsNullOrWhiteSpace(customUrlOrPath))
+            {
+                string trimmed = customUrlOrPath.Trim();
+                if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2
+                    using (var wc = new WebClient { Encoding = Encoding.UTF8 })
+                    {
+                        wc.Headers.Add("User-Agent", "ViperConfig4/1.0");
+                        json = wc.DownloadString(trimmed);
+                        srcDesc = "在线更新源: " + trimmed;
+                    }
+                }
+                else if (File.Exists(trimmed))
+                {
+                    json = File.ReadAllText(trimmed, Encoding.UTF8);
+                    baseDir = Path.GetDirectoryName(trimmed);
+                    srcDesc = "本地清单: " + trimmed;
+                }
+            }
+
+            if (json == null)
+            {
+                string localManifest = Path.Combine(baseDir, "firmware_manifest.json");
+                if (File.Exists(localManifest))
+                {
+                    json = File.ReadAllText(localManifest, Encoding.UTF8);
+                    srcDesc = "本地固件仓库: " + baseDir;
+                }
+            }
+
+            var mf = new FirmwareManifest { SourceDesc = srcDesc };
+            if (json == null) return mf;
+
+            mf.Channel = ExtractJsonString(json, "channel");
+            string sup = ExtractJsonString(json, "officialSupportUrl");
+            if (!string.IsNullOrEmpty(sup)) mf.OfficialSupportUrl = sup;
+            string stk = ExtractJsonString(json, "officialStockVersion");
+            if (!string.IsNullOrEmpty(stk)) mf.OfficialStockVersion = stk;
+
+            // 解析 releases 数组中的对象
+            int relIdx = json.IndexOf("\"releases\"", StringComparison.Ordinal);
+            int rbIdx = json.IndexOf("\"rollback\"", StringComparison.Ordinal);
+            if (relIdx >= 0)
+            {
+                string relPart = (rbIdx > relIdx) ? json.Substring(relIdx, rbIdx - relIdx) : json.Substring(relIdx);
+                foreach (Match m in Regex.Matches(relPart, @"\{[^{}]*""version""[^{}]*\}"))
+                {
+                    var r = ParseReleaseObj(m.Value, baseDir);
+                    if (!string.IsNullOrEmpty(r.Version)) mf.Releases.Add(r);
+                }
+                mf.Releases.Sort((a, b) => CompareVersion(b.Version, a.Version));
+            }
+            if (rbIdx >= 0)
+            {
+                var m = Regex.Match(json.Substring(rbIdx), @"\{[^{}]*""targetStockVersion""[^{}]*\}");
+                if (m.Success)
+                {
+                    var rb = ParseReleaseObj(m.Value, baseDir);
+                    rb.Version = ExtractJsonString(m.Value, "targetStockVersion");
+                    rb.Type = "rollback";
+                    mf.Rollback = rb;
+                }
+            }
+            return mf;
+        }
+
+        static FirmwareRelease ParseReleaseObj(string obj, string baseDir)
+        {
+            var r = new FirmwareRelease
+            {
+                Version = ExtractJsonString(obj, "version"),
+                Title = ExtractJsonString(obj, "title"),
+                Date = ExtractJsonString(obj, "date"),
+                Type = ExtractJsonString(obj, "type"),
+                FileName = ExtractJsonString(obj, "file"),
+                ExpectedSha256 = ExtractJsonString(obj, "sha256")
+            };
+            var nm = Regex.Match(obj, @"""notes""\s*:\s*\[([^\]]*)\]");
+            if (nm.Success)
+            {
+                foreach (Match sm in Regex.Matches(nm.Groups[1].Value, @"""((?:\\.|[^""])*)"""))
+                    r.Notes.Add(Regex.Unescape(sm.Groups[1].Value));
+            }
+            if (!string.IsNullOrEmpty(r.FileName))
+            {
+                string p = Path.Combine(baseDir, r.FileName);
+                r.ResolvedPath = p;
+                r.FileExists = File.Exists(p);
+                if (r.FileExists && !string.IsNullOrEmpty(r.ExpectedSha256))
+                    r.Sha256Valid = ComputeSha256(p).Equals(r.ExpectedSha256, StringComparison.OrdinalIgnoreCase);
+            }
+            return r;
+        }
+
+        static string ExtractJsonString(string json, string key)
+        {
+            var m = Regex.Match(json, @"""" + Regex.Escape(key) + @"""\s*:\s*""((?:\\.|[^""])*)""");
+            return m.Success ? Regex.Unescape(m.Groups[1].Value) : "";
+        }
+
+        public static string ComputeSha256(string filePath)
+        {
+            using (var sha = SHA256.Create())
+            using (var fs = File.OpenRead(filePath))
+                return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "");
+        }
+
+        public static bool LaunchUpdaterElevated(FirmwareRelease rel, out string err)
+        {
+            err = "";
+            if (rel == null || string.IsNullOrEmpty(rel.ResolvedPath) || !File.Exists(rel.ResolvedPath))
+            {
+                err = "找不到固件更新器文件：" + (rel != null ? rel.FileName : "");
+                return false;
+            }
+            if (!string.IsNullOrEmpty(rel.ExpectedSha256))
+            {
+                string actual = ComputeSha256(rel.ResolvedPath);
+                if (!actual.Equals(rel.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    err = "安全拦截：更新器文件 SHA-256 校验不匹配，已阻止运行！";
+                    return false;
+                }
+            }
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = rel.ResolvedPath,
+                    Verb = "runas",
+                    UseShellExecute = true
+                });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                err = "启动更新器失败（可能取消了管理员授权）：" + ex.Message;
+                return false;
+            }
+        }
+    }
+}

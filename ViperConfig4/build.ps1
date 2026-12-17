@@ -1,0 +1,37 @@
+﻿# ============================================================================
+# ViperV4Pro-OpenConfig — 非盈利开源研究项目 / Non-Profit Research Project
+# Original Author: Qiye-Theideamaker (https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig)
+# 【严禁商用 · 严禁转载 · 允许署名二次开发（二次产物亦不得商用）】详见 LICENSE。
+# ============================================================================
+
+$ErrorActionPreference = 'Stop'
+$dir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$outExe = Join-Path $dir 'ViperConfig4.exe'
+
+$ico = Join-Path $dir 'app.ico'
+$png = Join-Path $dir 'app_icon.png'
+$extraArgs = @()
+if (Test-Path $ico) { $extraArgs += "/win32icon:$ico" }
+if (Test-Path $png) { $extraArgs += "/resource:$png,ViperConfig4.app_icon.png" }
+
+& $csc /nologo /optimize+ /platform:x64 /target:winexe `
+    /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+    @extraArgs `
+    /out:$outExe `
+    (Join-Path $dir 'Program.cs') `
+    (Join-Path $dir 'ViperProtocol.cs') `
+    (Join-Path $dir 'FirmwareManager.cs') `
+    (Join-Path $dir 'MainForm.cs')
+
+if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
+
+# 运行双语离线自检
+$pZh = Start-Process -FilePath $outExe -ArgumentList '--selftest','--zh' -Wait -PassThru -NoNewWindow
+if ($pZh.ExitCode -ne 0) { throw "Selftest ZH failed ($($pZh.ExitCode))" }
+$pEn = Start-Process -FilePath $outExe -ArgumentList '--selftest','--en' -Wait -PassThru -NoNewWindow
+if ($pEn.ExitCode -ne 0) { throw "Selftest EN failed ($($pEn.ExitCode))" }
+
+$hash = (Get-FileHash $outExe -Algorithm SHA256).Hash
+$size = (Get-Item $outExe).Length
+Write-Output ("BUILD & SELFTEST PASS: {0} ({1} bytes) SHA256={2}" -f $outExe, $size, $hash)

@@ -1,0 +1,6 @@
+# GitHub 官方赞助按钮配置（上传后把下面的占位符改成你自己的真实链接，仓库顶部会自动亮起粉红 Sponsor 按钮）
+# 官方文档: https://docs.github.com/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/displaying-a-sponsor-button-in-your-repository
+
+# github: [YOUR_GITHUB_USERNAME]
+# ko_fi: YOUR_KOFI_NAME
+custom: ['https://www.goofish.com/item?id=1107782778955']

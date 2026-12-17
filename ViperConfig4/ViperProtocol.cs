@@ -1,0 +1,1239 @@
+// ============================================================================
+// ViperV4Pro-OpenConfig — 非盈利开源研究项目 / Non-Profit Research Project
+// Original Author: Qiye-Theideamaker
+// Original Repo:   https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig
+// Copyright (c) 2026 Qiye-Theideamaker. All Rights Reserved.
+//
+// 【严禁商用 · 严禁转载 · 允许署名二次开发】
+// 1. 本项目为纯非盈利项目，严禁任何形式的商用、售卖、付费代刷或盈利活动；
+// 2. 未经作者书面授权，严禁原样转载、搬运或二次分发本源码及文档；
+// 3. 允许二次开发，但必须显著注释来源于原作者 Qiye-Theideamaker 及原仓库，
+//    且二次开发产物同样严禁商用盈利。详见仓库根目录 LICENSE。
+//
+// [STRICTLY NON-COMMERCIAL · NO REPOSTING · ATTRIBUTION REQUIRED]
+// Commercial use and unauthorized reposting are prohibited. Derivative works
+// are permitted ONLY with clear attribution to Qiye-Theideamaker & the repo
+// above, and derivative outputs MUST remain non-commercial. See LICENSE.
+// ============================================================================
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+namespace ViperConfig4
+{
+    public class DeviceEntry
+    {
+        public ushort Pid;
+        public string Path;
+        public string InstanceId;
+        public string DisplayName;
+        public override string ToString() { return DisplayName; }
+    }
+
+    public class DpiStage
+    {
+        public int Index; // 1..5
+        public int X;
+        public int Y;
+        public ushort Extra;
+    }
+
+    public class SensorTelemetry
+    {
+        public bool Valid;
+        public byte ProductId;      // b0:00 (0x5A)
+        public byte Reg0_07;        // b0:07 (SQUAL 表面成像质量)
+        public byte Reg0_0F;        // b0:0F (分频遥测 A)
+        public byte Reg0_10;        // b0:10 (分频遥测 B)
+        public byte Reg0_40;        // b0:40 (bit7=DisableRest, bit1:0=perf)
+        public byte Reg0_56;        // b0:56 (Angle Snapping: 00/0D)
+        public byte Reg5_44;        // b5:44 (bit6=CPI Downshift)
+        public byte Reg6_53;        // b6:53 (内部帧周期控制: 默认02, 异步01)
+        public byte Reg6_57;        // b6:57 (8K=0x64, 4K=0x32, 2K/1K=0x19, 1K-E=0x0D)
+        public byte Reg6_6B;        // b6:6B (mask 0x3F=Rest Deadzone)
+        public byte Reg7_42;        // b7:42 (0x32)
+        public byte Reg7_51;        // b7:51 (8K=0x1C, other=0x21)
+        public byte Reg7_53;        // b7:53 (8K=0x00, other=0x01)
+        public byte Reg7_7C;        // b7:7C (Frame Sync window A)
+        public byte Reg7_7D;        // b7:7D (Frame Sync window B)
+        public byte Reg12_4D;       // b12:4D (Landing smooth A)
+        public byte Reg12_6B;       // b12:6B (8K=0x2F, 4K=0x18, 2K=0x0C, 1K-E=0x06)
+        public byte Reg24_40;       // b24:40 (Frame Sync 运行使能: 0x41=开, 0x00=关)
+        public byte Reg24_41;       // b24:41 (Mode/锁相分频: 0x10=16K档, 0x11=8K, 0x12..0x14)
+        public byte Reg24_44;       // b24:44 (8K=0x0A, other=0x28)
+        public byte Reg24_46;       // b24:46 (8K Frame Sync lock=0x80, 关=0x00)
+        public byte Reg24_54;       // b24:54 (Landing smooth B: stock 0x20)
+
+        // v1.06.00+ 板载 Flash 掉电持久化状态
+        public bool PersistSupported;
+        public bool PersistActive;
+        public byte PersistFlags;
+        public byte PersistDeadzone;
+        public byte PersistLandA;
+        public byte PersistLandB;
+
+        public SensorTelemetry Clone()
+        {
+            return (SensorTelemetry)MemberwiseClone();
+        }
+
+        public bool DisableRest { get { return (Reg0_40 & 0x80) != 0; } }
+        public int AngleSnapping { get { return Reg0_56 == 0x00 ? 0 : (Reg0_56 == 0x0D ? 1 : -1); } }
+        public bool CpiDownshift { get { return (Reg5_44 & 0x40) != 0; } }
+        public int DeadzoneRaw { get { return Reg6_6B & 0x3F; } }
+
+        public string ModeSummary(bool zh)
+        {
+            if (!Valid) return zh ? "未读取（需要 Livehook 固件）" : "Unavailable (Livehook required)";
+            if (Reg24_40 == 0x00 && Reg24_46 == 0x00)
+                return zh ? "④ 自由高响应模式（类 V3 冲劲 · 随时可一键切回）" : "Free High-Response Mode (Async)";
+            if (Reg24_41 == 0x10 && Reg24_46 == 0x80 && Reg24_40 == 0x41)
+                return zh ? "③ 16K 高频跟手模式（高频帧同步已激活）" : "16K High-Freq Frame Sync Active";
+            if (Reg24_41 == 0x11 && Reg24_46 == 0x80 && Reg6_57 == 0x64)
+                return zh ? "Mode A · 8K 帧同步模式（最高频锁相 · 稳定顺滑）" : "Mode A · 8K Frame Sync (Max Lock)";
+            if (Reg24_41 == 0x12 && Reg6_57 == 0x32)
+                return zh ? "Mode B · 4K 无线模式" : "Mode B · 4K Wireless Mode";
+            if (Reg24_41 == 0x13 && Reg6_57 == 0x19)
+                return zh ? "Mode C · 2K 无线模式" : "Mode C · 2K Wireless Mode";
+            if (Reg24_41 == 0x14 && Reg6_57 == 0x19)
+                return zh ? "Mode D · 1K 标准模式" : "Mode D · 1K Standard Mode";
+            if (Reg24_41 == 0x14 && Reg6_57 == 0x0D)
+                return zh ? "Mode E · 1K 低功耗模式" : "Mode E · 1K Low-Power Mode";
+            return string.Format("Custom (40={0:X2} 41={1:X2} 46={2:X2} f={3:X2})", Reg24_40, Reg24_41, Reg24_46, Reg6_57);
+        }
+
+        public int LandingPresetIndex()
+        {
+            if (Reg12_4D == 0x02 && Reg24_54 == 0x20) return 0; // V4 原厂 (02 / 20)
+            if (Reg12_4D == 0x02 && Reg24_54 == 0x02) return 1; // 最小平滑 (02 / 02)
+            if (Reg12_4D == 0x00 && Reg24_54 == 0x00) return 2; // 零平滑极限 (00 / 00)
+            if (Reg12_4D == 0x04 && Reg24_54 == 0x04) return 3; // 轻度平滑 (04 / 04)
+            if (Reg12_4D == 0x10 && Reg24_54 == 0x10) return 4; // 强平滑 (10 / 10)
+            return 5; // 自定义
+        }
+
+        public int ActiveQuickPresetIndex()
+        {
+            if (!Valid) return -1;
+            if (Reg24_40 == 0x00 && Reg24_46 == 0x00) return 3; // ④ 自由异步 · 极脆版
+            if (Reg24_41 == 0x10 && Reg24_46 == 0x80 && Reg24_40 == 0x41) return 2; // ③ 16K 无损锁相 · 极脆版
+            if (Reg24_41 == 0x11 && Reg24_46 == 0x80 && Reg24_40 == 0x41)
+            {
+                if (Reg12_4D == 0x02 && Reg24_54 == 0x02 && DeadzoneRaw == 0x00 && !CpiDownshift) return 1; // ② 8K 极脆版
+                if (Reg12_4D == 0x02 && Reg24_54 == 0x20 && DeadzoneRaw == 0x28 && CpiDownshift) return 0;  // ① 原厂 8K
+            }
+            return -1;
+        }
+    }
+
+    public class DeviceSnapshot
+    {
+        public bool Connected;
+        public ushort Pid;
+        public string FirmwareVersion = "-";
+        public string DongleVersion = "-";
+        public bool HookActive;
+        public int BatteryPercent = -1;
+        public int Charging = -1;
+        public int PollingRateHz = 1000;
+        public int ActiveStage = 1;
+        public List<DpiStage> Stages = new List<DpiStage>();
+        public byte[] RawStageTable;
+
+        // LOD
+        public bool LodAsymmetric;
+        public int LodPreset = 1;   // 0=Low,1=Med,2=High
+        public int LodLift = 11;    // 2..26
+        public int LodLand = 3;     // 1..25
+
+        // Power & Dongle LEDs (V4 3-LED array via 7/0x95)
+        public int SleepSeconds = 300;
+        public int LowBatteryPercent = 30;
+        public bool HasDongleLeds;
+        public byte[] DongleLeds = new byte[3]; // 3 independent LED modes (0..4)
+
+        // Dynamic Sensitivity & Angle
+        public bool DynEnabled;
+        public int DynMode = 3;      // 0=Classic, 1=Natural, 2=Jump, 3=Custom
+        public int DynThreshold = 0; // 0..250
+        public int RotationAngle = 0; // -44..44
+        public bool CustomCurveValid;
+        public float[] CustomCurve = new float[250];
+
+        // Buttons (layer 0 & layer 1)
+        public bool ButtonsValid;
+        public byte[] ButtonIds = new byte[8];
+        public byte[,][] ButtonRecords = new byte[2, 8][];
+
+        // Sensor Livehook Telemetry
+        public SensorTelemetry Sensor = new SensorTelemetry();
+
+        public DeviceSnapshot Clone()
+        {
+            var c = new DeviceSnapshot
+            {
+                Connected = Connected, Pid = Pid, FirmwareVersion = FirmwareVersion, DongleVersion = DongleVersion,
+                HookActive = HookActive, BatteryPercent = BatteryPercent, Charging = Charging,
+                PollingRateHz = PollingRateHz, ActiveStage = ActiveStage,
+                LodAsymmetric = LodAsymmetric, LodPreset = LodPreset, LodLift = LodLift, LodLand = LodLand,
+                SleepSeconds = SleepSeconds, LowBatteryPercent = LowBatteryPercent, HasDongleLeds = HasDongleLeds,
+                DynEnabled = DynEnabled, DynMode = DynMode, DynThreshold = DynThreshold,
+                RotationAngle = RotationAngle, CustomCurveValid = CustomCurveValid, ButtonsValid = ButtonsValid,
+                Sensor = Sensor != null ? Sensor.Clone() : new SensorTelemetry()
+            };
+            foreach (var st in Stages)
+                c.Stages.Add(new DpiStage { Index = st.Index, X = st.X, Y = st.Y, Extra = st.Extra });
+            if (RawStageTable != null) c.RawStageTable = (byte[])RawStageTable.Clone();
+            Array.Copy(DongleLeds, c.DongleLeds, 3);
+            Array.Copy(CustomCurve, c.CustomCurve, CustomCurve.Length);
+            Array.Copy(ButtonIds, c.ButtonIds, 8);
+            for (int l = 0; l < 2; l++)
+                for (int i = 0; i < 8; i++)
+                    if (ButtonRecords[l, i] != null) c.ButtonRecords[l, i] = (byte[])ButtonRecords[l, i].Clone();
+            return c;
+        }
+    }
+
+    public class ViperTransport : IDisposable
+    {
+        public const int REPORT_BYTES = 91;
+        public const int ARG_BYTES = 80;
+        public const byte MOUSE_TX = 0x1F;
+        public const byte RECEIVER_TX = 0xFF;
+        public const int CURVE_POINTS = 250;
+        public const int DPI_MIN = 100;
+        public const int DPI_MAX = 50000;
+        public const int DPI_STEP = 50;
+
+        static readonly IntPtr INVALID_HANDLE = new IntPtr(-1);
+        readonly object _lock = new object();
+        IntPtr _handle = INVALID_HANDLE;
+        public ushort ActivePid { get; private set; }
+        public bool IsOpen { get { return _handle != INVALID_HANDLE; } }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct SP_DEVICE_INTERFACE_DATA
+        {
+            public uint cbSize;
+            public Guid InterfaceClassGuid;
+            public uint Flags;
+            public IntPtr Reserved;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct HIDD_ATTRIBUTES
+        {
+            public uint Size;
+            public ushort VendorID;
+            public ushort ProductID;
+            public ushort VersionNumber;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct HIDP_CAPS
+        {
+            public ushort Usage, UsagePage, InputLen, OutputLen, FeatureLen;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 17)]
+            public ushort[] Reserved;
+            public ushort a, b, c, d, e, f, g, h, i, j;
+        }
+
+        [DllImport("hid.dll")] static extern void HidD_GetHidGuid(out Guid hidGuid);
+        [DllImport("hid.dll")] static extern bool HidD_GetAttributes(IntPtr h, ref HIDD_ATTRIBUTES attr);
+        [DllImport("hid.dll")] static extern bool HidD_GetPreparsedData(IntPtr h, out IntPtr pp);
+        [DllImport("hid.dll")] static extern bool HidD_FreePreparsedData(IntPtr pp);
+        [DllImport("hid.dll")] static extern int HidP_GetCaps(IntPtr pp, out HIDP_CAPS caps);
+        [DllImport("hid.dll")] static extern bool HidD_SetFeature(IntPtr h, byte[] buf, uint len);
+        [DllImport("hid.dll")] static extern bool HidD_GetFeature(IntPtr h, byte[] buf, uint len);
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode)] static extern IntPtr SetupDiGetClassDevsW(ref Guid g, string e, IntPtr p, uint f);
+        [DllImport("setupapi.dll")] static extern bool SetupDiEnumDeviceInterfaces(IntPtr i, IntPtr d, ref Guid g, uint idx, ref SP_DEVICE_INTERFACE_DATA data);
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode)] static extern bool SetupDiGetDeviceInterfaceDetailW(IntPtr i, ref SP_DEVICE_INTERFACE_DATA d, IntPtr det, uint sz, out uint req, IntPtr dd);
+        [DllImport("setupapi.dll")] static extern bool SetupDiDestroyDeviceInfoList(IntPtr i);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateFileW(string n, uint a, uint s, IntPtr sec, uint d, uint f, IntPtr t);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+        public static byte PacketXor(byte[] p)
+        {
+            byte v = 0;
+            for (int j = 3; j <= 88; j++) v ^= p[j];
+            return v;
+        }
+
+        public static int CodeToHz(byte code)
+        {
+            switch (code)
+            {
+                case 1: return 8000;
+                case 2: return 4000;
+                case 4: return 2000;
+                case 8: return 1000;
+                case 16: return 500;
+                case 32: return 250;
+                case 64: return 125;
+                default: return 0;
+            }
+        }
+
+        public static byte HzToCode(int hz)
+        {
+            switch (hz)
+            {
+                case 8000: return 1;
+                case 4000: return 2;
+                case 2000: return 4;
+                case 1000: return 8;
+                case 500: return 16;
+                case 250: return 32;
+                case 125: return 64;
+                default: return 0;
+            }
+        }
+
+        public static int NormalizeDpi(int dpi)
+        {
+            if (dpi < DPI_MIN) dpi = DPI_MIN;
+            if (dpi > DPI_MAX) dpi = DPI_MAX;
+            return ((dpi + DPI_STEP / 2) / DPI_STEP) * DPI_STEP;
+        }
+
+        public static List<DeviceEntry> Discover()
+        {
+            var list = new List<DeviceEntry>();
+            Guid g;
+            HidD_GetHidGuid(out g);
+            IntPtr info = SetupDiGetClassDevsW(ref g, null, IntPtr.Zero, 0x12);
+            if (info == INVALID_HANDLE) return list;
+            try
+            {
+                for (uint i = 0; ; i++)
+                {
+                    var iface = new SP_DEVICE_INTERFACE_DATA { cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVICE_INTERFACE_DATA)) };
+                    if (!SetupDiEnumDeviceInterfaces(info, IntPtr.Zero, ref g, i, ref iface)) break;
+                    uint req;
+                    SetupDiGetDeviceInterfaceDetailW(info, ref iface, IntPtr.Zero, 0, out req, IntPtr.Zero);
+                    if (req < 6 || req > 65536) continue;
+                    IntPtr mem = Marshal.AllocHGlobal((int)req);
+                    try
+                    {
+                        Marshal.WriteInt32(mem, IntPtr.Size == 8 ? 8 : 6);
+                        uint dummy;
+                        if (!SetupDiGetDeviceInterfaceDetailW(info, ref iface, mem, req, out dummy, IntPtr.Zero)) continue;
+                        string path = Marshal.PtrToStringUni(new IntPtr(mem.ToInt64() + 4));
+                        string up = path.ToUpperInvariant();
+                        if (!up.Contains("VID_1532") || (!up.Contains("PID_00E5") && !up.Contains("PID_00E6"))) continue;
+                        IntPtr h = CreateFileW(path, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                        if (h == INVALID_HANDLE) continue;
+                        try
+                        {
+                            var attr = new HIDD_ATTRIBUTES { Size = (uint)Marshal.SizeOf(typeof(HIDD_ATTRIBUTES)) };
+                            IntPtr pp;
+                            if (HidD_GetAttributes(h, ref attr) && attr.VendorID == 0x1532 &&
+                                (attr.ProductID == 0x00E5 || attr.ProductID == 0x00E6) &&
+                                HidD_GetPreparsedData(h, out pp))
+                            {
+                                HIDP_CAPS caps;
+                                bool ok = HidP_GetCaps(pp, out caps) == 0x00110000 && caps.FeatureLen == REPORT_BYTES;
+                                HidD_FreePreparsedData(pp);
+                                if (ok)
+                                {
+                                    string[] parts = path.Split('#');
+                                    string inst = parts.Length > 2 ? parts[2] : path;
+                                    string mode = attr.ProductID == 0x00E5 ? "USB 有线 (00E5)" : "HyperSpeed 无线 (00E6)";
+                                    list.Add(new DeviceEntry
+                                    {
+                                        Pid = attr.ProductID,
+                                        Path = path,
+                                        InstanceId = inst,
+                                        DisplayName = string.Format("Viper V4 Pro · {0} [{1}]", mode, inst)
+                                    });
+                                }
+                            }
+                        }
+                        finally { CloseHandle(h); }
+                    }
+                    finally { Marshal.FreeHGlobal(mem); }
+                }
+            }
+            finally { SetupDiDestroyDeviceInfoList(info); }
+
+            // 优先将有线 00E5 排在前面
+            list.Sort((a, b) => a.Pid.CompareTo(b.Pid));
+            return list;
+        }
+
+        public bool Open(DeviceEntry dev)
+        {
+            lock (_lock)
+            {
+                Close();
+                if (dev == null) return false;
+                _handle = CreateFileW(dev.Path, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                if (_handle == INVALID_HANDLE) return false;
+                ActivePid = dev.Pid;
+                return true;
+            }
+        }
+
+        public void Close()
+        {
+            lock (_lock)
+            {
+                if (_handle != INVALID_HANDLE)
+                {
+                    CloseHandle(_handle);
+                    _handle = INVALID_HANDLE;
+                }
+                ActivePid = 0;
+            }
+        }
+
+        public void Dispose() { Close(); }
+
+        public bool Exchange(byte txid, byte cls, byte cmd, byte[] args, int len, out byte[] outBuf, out int status)
+        {
+            outBuf = new byte[ARG_BYTES];
+            status = -1;
+            lock (_lock)
+            {
+                if (_handle == INVALID_HANDLE) return false;
+                byte[] t = new byte[REPORT_BYTES];
+                byte[] r = new byte[REPORT_BYTES];
+                if (args != null && len > 0) Array.Copy(args, 0, t, 9, len);
+                t[2] = txid; t[6] = (byte)len; t[7] = cls; t[8] = cmd;
+                t[89] = PacketXor(t);
+
+                bool readOnly = (cmd & 0x80) != 0;
+                if (cls == 11 && cmd == 0x86 && len >= 1) readOnly = (t[9] == 2 || t[9] == 4);
+
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    if (!HidD_SetFeature(_handle, t, REPORT_BYTES)) return false;
+                    Thread.Sleep(attempt == 0 ? 22 : 55);
+                    bool matched = false;
+                    for (int poll = 0; poll < 8; poll++)
+                    {
+                        Array.Clear(r, 0, r.Length);
+                        if (!HidD_GetFeature(_handle, r, REPORT_BYTES)) return false;
+                        if (r[0] == 0 && r[2] == t[2] && r[7] == t[7] && r[8] == t[8] && r[89] == PacketXor(r))
+                        {
+                            matched = true;
+                            status = r[1];
+                            if (status == 2)
+                            {
+                                if (cls == 11 && cmd == 0x86)
+                                {
+                                    bool validAck = (t[9] == 3 || t[9] == 4)
+                                        ? (r[9] == 0xAA)
+                                        : (r[9] == 0xAA && r[10] == t[10] && r[11] == t[11]);
+                                    if (!validAck)
+                                    {
+                                        status = 5;
+                                        return false;
+                                    }
+                                }
+                                Array.Copy(r, 9, outBuf, 0, ARG_BYTES);
+                                return true;
+                            }
+                            if (status != 1 && status != 0) break;
+                        }
+                        Thread.Sleep(12);
+                    }
+                    if (!readOnly) break;
+                    if (matched && status != 1 && status != 0 && status != 4) break;
+                }
+                return false;
+            }
+        }
+
+        public bool MouseCmd(byte cls, byte cmd, byte[] args, int len, out byte[] outBuf)
+        {
+            int st;
+            return Exchange(MOUSE_TX, cls, cmd, args, len, out outBuf, out st);
+        }
+
+        public bool ReceiverCmd(byte cls, byte cmd, byte[] args, int len, out byte[] outBuf)
+        {
+            int st;
+            return Exchange(RECEIVER_TX, cls, cmd, args, len, out outBuf, out st);
+        }
+
+        public bool SpiRead(byte bank, byte reg, out byte val)
+        {
+            val = 0;
+            byte[] o; int st;
+            bool ok = Exchange(MOUSE_TX, 11, 0x86, new byte[] { 2, bank, reg, 0 }, 4, out o, out st);
+            if (ok) val = o[3];
+            return ok;
+        }
+
+        public bool SpiWrite(byte bank, byte reg, byte val)
+        {
+            byte[] o; int st;
+            return Exchange(MOUSE_TX, 11, 0x86, new byte[] { 1, bank, reg, val }, 4, out o, out st);
+        }
+
+        public bool SpiWriteVerified(byte bank, byte reg, byte val)
+        {
+            byte[] o; int st;
+            if (!Exchange(MOUSE_TX, 11, 0x86, new byte[] { 1, bank, reg, val }, 4, out o, out st)) return false;
+            byte check;
+            return SpiRead(bank, reg, out check) && check == val;
+        }
+
+        public bool SpiModifyBits(byte bank, byte reg, byte mask, byte valueBits)
+        {
+            byte orig;
+            if (!SpiRead(bank, reg, out orig)) return false;
+            byte desired = (byte)((orig & ~mask) | (valueBits & mask));
+            if (desired == orig) return true;
+            if (SpiWriteVerified(bank, reg, desired)) return true;
+            // 失败自动尝试回滚
+            SpiWriteVerified(bank, reg, orig);
+            return false;
+        }
+
+        public bool WriteLandingSmoothing(byte v12_4d, byte v24_54)
+        {
+            byte origA, origB;
+            if (!SpiRead(12, 0x4D, out origA) || !SpiRead(24, 0x54, out origB)) return false;
+            if (!SpiWriteVerified(12, 0x4D, v12_4d)) return false;
+            if (!SpiWriteVerified(24, 0x54, v24_54))
+            {
+                SpiWriteVerified(12, 0x4D, origA);
+                return false;
+            }
+            return true;
+        }
+
+        public bool ReadPersistentSensor(out bool active, out byte flags, out byte deadzone, out byte landA, out byte landB)
+        {
+            active = false; flags = 0; deadzone = 0; landA = 0; landB = 0;
+            byte[] o; int st;
+            if (!Exchange(MOUSE_TX, 11, 0x86, new byte[] { 4, 0, 0, 0, 0, 0 }, 6, out o, out st)) return false;
+            active = (o[1] == 0xA5);
+            flags = o[2];
+            deadzone = o[3];
+            landA = o[4];
+            landB = o[5];
+            return true;
+        }
+
+        public bool WritePersistentSensor(bool disableRest, bool angleSnap, bool downshift, byte deadzone, byte landA, byte landB)
+        {
+            byte flags = (byte)((disableRest ? 1 : 0) | (angleSnap ? 2 : 0) | (downshift ? 4 : 0));
+            byte[] o; int st;
+            if (!Exchange(MOUSE_TX, 11, 0x86, new byte[] { 3, flags, (byte)(deadzone & 0x3F), landA, landB }, 5, out o, out st))
+                return false;
+            Thread.Sleep(60);
+            bool act; byte rf, rdz, rla, rlb;
+            return ReadPersistentSensor(out act, out rf, out rdz, out rla, out rlb) &&
+                   act && rf == flags && rdz == (byte)(deadzone & 0x3F) && rla == landA && rlb == landB;
+        }
+
+        public bool ClearPersistentSensor()
+        {
+            byte[] o; int st;
+            if (!Exchange(MOUSE_TX, 11, 0x86, new byte[] { 3, 0xFF, 0, 0, 0 }, 5, out o, out st))
+                return false;
+            Thread.Sleep(60);
+            bool act; byte rf, rdz, rla, rlb;
+            return ReadPersistentSensor(out act, out rf, out rdz, out rla, out rlb) && !act;
+        }
+
+        public bool RestoreStock8kSensorBaseline()
+        {
+            // 若当前处于 ⑤ 异步态，先自动软重训 40 拍 8K 锁相
+            bool dummyRetrained; string dummyNote;
+            EnsureClean8KLock(out dummyRetrained, out dummyNote);
+            // 若为 v1.06.00+，同时清除板载 Flash 持久化标志再恢复原厂 8K 基线寄存器
+            bool dummyAct; byte a, b, c, d;
+            if (ReadPersistentSensor(out dummyAct, out a, out b, out c, out d)) ClearPersistentSensor();
+            bool ok = true;
+            ok &= SpiWriteVerified(24, 0x41, 0x11);   // 恢复 8K 锁相分频 0x11（不写 b24:40=00）
+            ok &= SpiModifyBits(0, 0x40, 0x80, 0x80); // DisableRest = ON
+            ok &= SpiWriteVerified(0, 0x56, 0x00);    // AngleSnapping = OFF
+            ok &= SpiModifyBits(5, 0x44, 0x40, 0x40); // CpiDownshift = ON
+            ok &= SpiModifyBits(6, 0x6B, 0x3F, 0x28); // RestDeadzone = 0x28 (stock)
+            ok &= WriteLandingSmoothing(0x02, 0x20);  // LandingSmooth = stock (02 / 20)
+            return ok;
+        }
+
+        // 智能按需重训 8K 40 拍锁相：仅当检测到当前处于 ⑤ 异步态（b24:40==00 或 b24:46==00）时才触发 4K->8K 软重训
+        public bool EnsureClean8KLock(out bool retrained, out string note)
+        {
+            retrained = false;
+            note = "";
+            byte b40, b46;
+            if (!SpiRead(24, 0x40, out b40) || !SpiRead(24, 0x46, out b46))
+            {
+                note = "读取锁相状态失败";
+                return false;
+            }
+            if (b40 == 0x41 && b46 == 0x80)
+            {
+                return true; // 锁相完好，绝不触碰轮询率也不写 b24:40=00
+            }
+
+            // 检测到锁相已断开（刚从 ⑤ 切出）：通过 4000Hz -> 8000Hz 触发原厂 Mode B -> Mode A 40 拍锁相重训
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                byte[] o;
+                MouseCmd(0, 0x40, new byte[] { 0, 2 }, 2, out o);
+                MouseCmd(0, 0x40, new byte[] { 1, 2 }, 2, out o);
+                Thread.Sleep(180);
+                MouseCmd(0, 0x40, new byte[] { 0, 1 }, 2, out o);
+                MouseCmd(0, 0x40, new byte[] { 1, 1 }, 2, out o);
+                Thread.Sleep(240);
+
+                if (SpiRead(24, 0x40, out b40) && SpiRead(24, 0x46, out b46) && b40 == 0x41 && b46 == 0x80)
+                {
+                    retrained = true;
+                    note = "已自动校准锁相";
+                    return true;
+                }
+            }
+
+            if (ActivePid == 0x00E5)
+                note = "USB 有线固件跳过 4K 重训，脱离 ⑤ 请拔插一次 USB 线（无线模式全自动免重启）";
+            else
+                note = "自动重训超时，请开关一次鼠标底部电源恢复 40 拍锁相";
+            return false;
+        }
+
+        // 四档一键预设切换：0=①原厂8K(02/20), 1=②8K极脆(02/02), 2=③16K无损锁相(41=10+02/02), 3=④自由异步(关锁相+02/02)
+        public bool ApplyQuickPreset(int presetIdx, bool persistSupported, out string detail)
+        {
+            detail = "";
+            if (presetIdx < 0 || presetIdx > 3) { detail = "未知预设"; return false; }
+
+            bool retrained = false;
+            string retrainNote = "";
+            if (presetIdx <= 2)
+            {
+                if (!EnsureClean8KLock(out retrained, out retrainNote))
+                {
+                    detail = retrainNote;
+                    return false;
+                }
+            }
+
+            bool ok = true;
+            if (presetIdx == 0)
+            {
+                // ① 原厂 8K 基线（同步清除板载持久化槽）
+                if (persistSupported) ClearPersistentSensor();
+                ok &= SpiWriteVerified(24, 0x41, 0x11);
+                ok &= SpiModifyBits(0, 0x40, 0x80, 0x80);
+                ok &= SpiWriteVerified(0, 0x56, 0x00);
+                ok &= SpiModifyBits(5, 0x44, 0x40, 0x40);
+                ok &= SpiModifyBits(6, 0x6B, 0x3F, 0x28);
+                ok &= WriteLandingSmoothing(0x02, 0x20);
+                detail = (retrained ? retrainNote + "，" : "") + "已切至 ① 原厂默认手感";
+            }
+            else if (presetIdx == 1)
+            {
+                // ② 8K Frame Sync · 极脆版（02/02，写入板载掉电持久）
+                ok &= SpiWriteVerified(24, 0x41, 0x11);
+                if (persistSupported)
+                    ok &= WritePersistentSensor(true, false, false, 0x00, 0x02, 0x02);
+                else
+                {
+                    ok &= SpiModifyBits(0, 0x40, 0x80, 0x80);
+                    ok &= SpiWriteVerified(0, 0x56, 0x00);
+                    ok &= SpiModifyBits(5, 0x44, 0x40, 0x00);
+                    ok &= SpiModifyBits(6, 0x6B, 0x3F, 0x00);
+                    ok &= WriteLandingSmoothing(0x02, 0x02);
+                }
+                detail = (retrained ? retrainNote + "，" : "") + "已切至 ② 8K 极脆跟手（已存入板载，断电换电脑不丢失）";
+            }
+            else if (presetIdx == 2)
+            {
+                // ③ 16K 无损锁相 · 极脆版（绝不写 b24:40=00，保留 40 拍锁相前提下单字节写 b24:41=0x10）
+                if (persistSupported)
+                    ok &= WritePersistentSensor(true, false, false, 0x00, 0x02, 0x02);
+                else
+                {
+                    ok &= SpiModifyBits(0, 0x40, 0x80, 0x80);
+                    ok &= SpiWriteVerified(0, 0x56, 0x00);
+                    ok &= SpiModifyBits(5, 0x44, 0x40, 0x00);
+                    ok &= SpiModifyBits(6, 0x6B, 0x3F, 0x00);
+                    ok &= WriteLandingSmoothing(0x02, 0x02);
+                }
+                ok &= SpiWriteVerified(24, 0x41, 0x10);
+                detail = (retrained ? retrainNote + "，" : "") + "已切至 ③ 16K 高频跟手模式";
+            }
+            else if (presetIdx == 3)
+            {
+                // ④ 自由异步 · 极脆版（关锁相 + b6:53=01 + 02/02；无线切回 ①~③ 自动软重训免重启）
+                if (persistSupported)
+                    ok &= WritePersistentSensor(true, false, false, 0x00, 0x02, 0x02);
+                else
+                {
+                    ok &= SpiModifyBits(0, 0x40, 0x80, 0x80);
+                    ok &= SpiWriteVerified(0, 0x56, 0x00);
+                    ok &= SpiModifyBits(5, 0x44, 0x40, 0x00);
+                    ok &= SpiModifyBits(6, 0x6B, 0x3F, 0x00);
+                    ok &= WriteLandingSmoothing(0x02, 0x02);
+                }
+                ok &= SpiWriteVerified(24, 0x40, 0x00);
+                ok &= SpiWriteVerified(24, 0x41, 0x11);
+                ok &= SpiWriteVerified(24, 0x46, 0x00);
+                ok &= SpiWrite(7, 0x40, 0x41);
+                ok &= SpiWriteVerified(6, 0x53, 0x01);
+                ok &= SpiWrite(7, 0x40, 0x40);
+                detail = "已切至 ④ 自由高响应模式（类 V3 冲劲，切回 ①~③ 自动校准无需重启）";
+            }
+            return ok;
+        }
+
+        // 按目标快照差量还原全部配置（供全局 Undo / Redo 使用）
+        public bool ApplySnapshotDiff(DeviceSnapshot cur, DeviceSnapshot target, out string summary)
+        {
+            var ops = new List<string>();
+            bool allOk = true;
+            if (target.PollingRateHz > 0 && target.PollingRateHz != cur.PollingRateHz)
+            {
+                bool ok = SetPollingRate(target.PollingRateHz);
+                allOk &= ok; ops.Add("轮询率:" + target.PollingRateHz + "Hz");
+            }
+            bool dpiDiff = target.ActiveStage != cur.ActiveStage || target.Stages.Count != cur.Stages.Count;
+            if (!dpiDiff)
+                for (int i = 0; i < target.Stages.Count; i++)
+                    if (target.Stages[i].X != cur.Stages[i].X || target.Stages[i].Y != cur.Stages[i].Y) dpiDiff = true;
+            if (dpiDiff && target.Stages.Count > 0)
+            {
+                bool ok = SetDpiStages(target.Stages, target.ActiveStage);
+                allOk &= ok; ops.Add("DPI");
+            }
+            if (target.LodAsymmetric != cur.LodAsymmetric || target.LodPreset != cur.LodPreset ||
+                target.LodLift != cur.LodLift || target.LodLand != cur.LodLand)
+            {
+                bool ok = SetLod(target.LodAsymmetric, target.LodPreset, target.LodLift, target.LodLand);
+                allOk &= ok; ops.Add("LOD");
+            }
+            if (target.SleepSeconds != cur.SleepSeconds)
+            {
+                bool ok = SetSleep(target.SleepSeconds);
+                allOk &= ok; ops.Add("休眠");
+            }
+            if (target.LowBatteryPercent != cur.LowBatteryPercent)
+            {
+                bool ok = SetLowBattery(target.LowBatteryPercent);
+                allOk &= ok; ops.Add("低电");
+            }
+            if (cur.HasDongleLeds && target.HasDongleLeds &&
+                (target.DongleLeds[0] != cur.DongleLeds[0] || target.DongleLeds[1] != cur.DongleLeds[1] || target.DongleLeds[2] != cur.DongleLeds[2]))
+            {
+                bool ok = SetDongleLeds(target.DongleLeds[0], target.DongleLeds[1], target.DongleLeds[2]);
+                allOk &= ok; ops.Add("LED");
+            }
+            if (target.RotationAngle != cur.RotationAngle)
+            {
+                bool ok = SetRotationAngle(target.RotationAngle);
+                allOk &= ok; ops.Add("角度");
+            }
+            if (target.DynEnabled != cur.DynEnabled || target.DynMode != cur.DynMode || target.DynThreshold != cur.DynThreshold)
+            {
+                bool ok = SetDynSensitivity(target.DynEnabled, target.DynMode, target.DynThreshold);
+                allOk &= ok; ops.Add("动态灵敏度");
+            }
+            if (target.CustomCurveValid)
+            {
+                bool curveDiff = !cur.CustomCurveValid;
+                if (!curveDiff)
+                    for (int i = 0; i < CURVE_POINTS; i++)
+                        if (Math.Abs(target.CustomCurve[i] - cur.CustomCurve[i]) > 0.005f) { curveDiff = true; break; }
+                if (curveDiff)
+                {
+                    bool ok = WriteCustomCurve(target.CustomCurve);
+                    allOk &= ok; ops.Add("曲线");
+                }
+            }
+            if (cur.HookActive && cur.Sensor.Valid && target.Sensor.Valid)
+            {
+                var cs = cur.Sensor; var ts = target.Sensor;
+                bool syncDiff = cs.Reg24_40 != ts.Reg24_40 || cs.Reg24_41 != ts.Reg24_41 || cs.Reg24_46 != ts.Reg24_46 || cs.Reg6_53 != ts.Reg6_53;
+                bool sensDiff = cs.DisableRest != ts.DisableRest || cs.AngleSnapping != ts.AngleSnapping ||
+                                cs.CpiDownshift != ts.CpiDownshift || cs.DeadzoneRaw != ts.DeadzoneRaw ||
+                                cs.Reg12_4D != ts.Reg12_4D || cs.Reg24_54 != ts.Reg24_54 ||
+                                cs.PersistActive != ts.PersistActive || syncDiff;
+                if (sensDiff)
+                {
+                    bool ok = true;
+                    // 若目标为锁相态而当前为异步态，先自动软重训 40 拍锁相
+                    if (ts.Reg24_40 == 0x41 && ts.Reg24_46 == 0x80 && (cs.Reg24_40 != 0x41 || cs.Reg24_46 != 0x80))
+                    {
+                        bool dummyRet; string dummyNote;
+                        ok &= EnsureClean8KLock(out dummyRet, out dummyNote);
+                    }
+                    if (cs.PersistSupported)
+                    {
+                        if (!ts.PersistActive)
+                        {
+                            ok &= ClearPersistentSensor();
+                            ok &= SpiModifyBits(0, 0x40, 0x80, ts.DisableRest ? (byte)0x80 : (byte)0x00);
+                            ok &= SpiWriteVerified(0, 0x56, ts.AngleSnapping == 1 ? (byte)0x0D : (byte)0x00);
+                            ok &= SpiModifyBits(5, 0x44, 0x40, ts.CpiDownshift ? (byte)0x40 : (byte)0x00);
+                            ok &= SpiModifyBits(6, 0x6B, 0x3F, (byte)ts.DeadzoneRaw);
+                            ok &= WriteLandingSmoothing(ts.Reg12_4D, ts.Reg24_54);
+                        }
+                        else
+                        {
+                            ok &= WritePersistentSensor(ts.DisableRest, ts.AngleSnapping == 1, ts.CpiDownshift,
+                                (byte)ts.DeadzoneRaw, ts.Reg12_4D, ts.Reg24_54);
+                        }
+                    }
+                    else
+                    {
+                        ok &= SpiModifyBits(0, 0x40, 0x80, ts.DisableRest ? (byte)0x80 : (byte)0x00);
+                        ok &= SpiWriteVerified(0, 0x56, ts.AngleSnapping == 1 ? (byte)0x0D : (byte)0x00);
+                        ok &= SpiModifyBits(5, 0x44, 0x40, ts.CpiDownshift ? (byte)0x40 : (byte)0x00);
+                        ok &= SpiModifyBits(6, 0x6B, 0x3F, (byte)ts.DeadzoneRaw);
+                        ok &= WriteLandingSmoothing(ts.Reg12_4D, ts.Reg24_54);
+                    }
+                    if (ts.Reg24_40 == 0x00 && ts.Reg24_46 == 0x00)
+                    {
+                        ok &= SpiWriteVerified(24, 0x40, 0x00);
+                        ok &= SpiWriteVerified(24, 0x41, ts.Reg24_41);
+                        ok &= SpiWriteVerified(24, 0x46, 0x00);
+                        ok &= SpiWrite(7, 0x40, 0x41);
+                        ok &= SpiWriteVerified(6, 0x53, ts.Reg6_53);
+                        ok &= SpiWrite(7, 0x40, 0x40);
+                    }
+                    else if (ts.Reg24_41 == 0x10 || ts.Reg24_41 == 0x11)
+                    {
+                        ok &= SpiWriteVerified(24, 0x41, ts.Reg24_41);
+                    }
+                    allOk &= ok; ops.Add("高级传感器/帧同步");
+                }
+            }
+            summary = ops.Count > 0 ? string.Join("、", ops) : "无变更";
+            return allOk;
+        }
+
+        public DeviceSnapshot ReadFullSnapshot()
+        {
+            var snap = new DeviceSnapshot { Pid = ActivePid };
+            byte[] o;
+            if (!MouseCmd(0, 0x87, new byte[4], 4, out o))
+            {
+                // 无线接收器侧可能在线但鼠标休眠，尝试读接收器版本和 LED
+                if (ActivePid == 0x00E6)
+                {
+                    if (ReceiverCmd(0, 0x87, new byte[4], 4, out o))
+                        snap.DongleVersion = string.Format("{0}.{1:D2}.{2:D2}", o[0], o[1], o[2]);
+                    if (ReceiverCmd(7, 0x95, new byte[3], 3, out o))
+                    {
+                        snap.HasDongleLeds = true;
+                        snap.DongleLeds[0] = o[0]; snap.DongleLeds[1] = o[1]; snap.DongleLeds[2] = o[2];
+                    }
+                }
+                return snap;
+            }
+
+            snap.Connected = true;
+            snap.FirmwareVersion = string.Format("{0}.{1:D2}.{2:D2}", o[0], o[1], o[2]);
+
+            if (ActivePid == 0x00E6)
+            {
+                if (ReceiverCmd(0, 0x87, new byte[4], 4, out o))
+                    snap.DongleVersion = string.Format("{0}.{1:D2}.{2:D2}", o[0], o[1], o[2]);
+                if (ReceiverCmd(7, 0x95, new byte[3], 3, out o))
+                {
+                    snap.HasDongleLeds = true;
+                    snap.DongleLeds[0] = o[0]; snap.DongleLeds[1] = o[1]; snap.DongleLeds[2] = o[2];
+                }
+            }
+
+            // 电量/充电
+            if (MouseCmd(7, 0x80, new byte[2], 2, out o)) snap.BatteryPercent = (o[1] * 100 + 127) / 255;
+            if (MouseCmd(7, 0x84, new byte[2], 2, out o)) snap.Charging = o[1] != 0 ? 1 : 0;
+
+            // 轮询率
+            if (MouseCmd(0, 0xC0, new byte[] { 1, 0 }, 2, out o))
+            {
+                int hz = CodeToHz(o[1]);
+                if (hz > 0) snap.PollingRateHz = hz;
+            }
+
+            // DPI 档位
+            byte[] dpiReq = new byte[80]; dpiReq[0] = 1;
+            if (MouseCmd(4, 0x86, dpiReq, 80, out o) && o[0] == 1 && o[2] >= 1 && o[2] <= 5)
+            {
+                snap.ActiveStage = o[1];
+                int cnt = o[2];
+                snap.RawStageTable = new byte[38];
+                Array.Copy(o, 0, snap.RawStageTable, 0, Math.Min(38, 3 + 7 * cnt));
+                for (int i = 0; i < cnt; i++)
+                {
+                    int off = 3 + 7 * i;
+                    snap.Stages.Add(new DpiStage
+                    {
+                        Index = o[off],
+                        X = (o[off + 1] << 8) | o[off + 2],
+                        Y = (o[off + 3] << 8) | o[off + 4],
+                        Extra = (ushort)((o[off + 5] << 8) | o[off + 6])
+                    });
+                }
+            }
+
+            // LOD
+            if (MouseCmd(11, 0x8B, new byte[] { 0, 4, 0, 0 }, 4, out o))
+            {
+                snap.LodAsymmetric = (o[2] == 4);
+                if (!snap.LodAsymmetric && o[3] <= 2) snap.LodPreset = o[3];
+            }
+            if (MouseCmd(11, 0x85, new byte[] { 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 11, out o) && o[3] <= 25 && o[4] <= 25)
+            {
+                snap.LodLift = o[3] + 1;
+                snap.LodLand = o[4] + 1;
+            }
+
+            // 休眠 / 低电
+            if (MouseCmd(7, 0x83, new byte[2], 2, out o)) snap.SleepSeconds = (o[0] << 8) | o[1];
+            if (MouseCmd(7, 0x81, new byte[1], 1, out o)) snap.LowBatteryPercent = (o[0] * 100 + 127) / 255;
+
+            // 动态灵敏度 & 角度
+            if (MouseCmd(11, 0x90, new byte[] { 0, 0 }, 2, out o)) snap.DynEnabled = (o[1] != 0);
+            if (MouseCmd(11, 0x91, new byte[] { 0, 0 }, 2, out o) && o[1] <= 3) snap.DynMode = o[1];
+            if (MouseCmd(11, 0x92, new byte[] { 0, (byte)snap.DynMode, 0 }, 3, out o)) snap.DynThreshold = o[2];
+            if (MouseCmd(11, 0x94, new byte[] { 0, 0, 0 }, 3, out o))
+                snap.RotationAngle = (o[1] != 0) ? (sbyte)o[2] : 0;
+
+            // 250 点自定义曲线
+            bool curveOk = true;
+            bool anyNonZero = false;
+            for (int start = 0; start < CURVE_POINTS; start += 16)
+            {
+                int chunk = Math.Min(16, CURVE_POINTS - start);
+                byte[] req = new byte[69];
+                req[0] = 0; req[1] = 3; req[2] = CURVE_POINTS; req[3] = (byte)start; req[4] = (byte)chunk;
+                if (!MouseCmd(11, 0x93, req, 5 + chunk * 4, out o)) { curveOk = false; break; }
+                for (int i = 0; i < chunk; i++)
+                {
+                    float fv = BitConverter.ToSingle(o, 5 + i * 4);
+                    if (float.IsNaN(fv) || float.IsInfinity(fv)) { curveOk = false; break; }
+                    if (fv >= 0.10f && fv <= 5.00f) anyNonZero = true;
+                    snap.CustomCurve[start + i] = fv;
+                }
+                if (!curveOk) break;
+            }
+            if (!curveOk || !anyNonZero)
+            {
+                for (int i = 0; i < CURVE_POINTS; i++) snap.CustomCurve[i] = 1.0f;
+                snap.CustomCurveValid = false;
+            }
+            else snap.CustomCurveValid = true;
+
+            // 按键双层读取
+            if (MouseCmd(2, 0x84, new byte[80], 80, out o) && o[0] == 8)
+            {
+                Array.Copy(o, 1, snap.ButtonIds, 0, 8);
+                bool mapOk = true;
+                for (int layer = 0; layer < 2 && mapOk; layer++)
+                {
+                    for (int i = 0; i < 8; i++)
+                    {
+                        byte[] ba = new byte[80];
+                        ba[0] = 1; ba[1] = snap.ButtonIds[i]; ba[2] = (byte)layer;
+                        if (!MouseCmd(2, 0x8C, ba, 80, out o)) { mapOk = false; break; }
+                        byte[] rec = new byte[7];
+                        Array.Copy(o, 3, rec, 0, 7);
+                        snap.ButtonRecords[layer, i] = rec;
+                    }
+                }
+                snap.ButtonsValid = mapOk;
+            }
+
+            // Livehook 探测与全套传感器遥测
+            byte pidByte;
+            if (SpiRead(0, 0x00, out pidByte))
+            {
+                snap.HookActive = true;
+                var t = snap.Sensor;
+                t.ProductId = pidByte;
+                bool ok = true;
+                ok &= SpiRead(0, 0x07, out t.Reg0_07);
+                ok &= SpiRead(0, 0x0F, out t.Reg0_0F);
+                ok &= SpiRead(0, 0x10, out t.Reg0_10);
+                ok &= SpiRead(0, 0x40, out t.Reg0_40);
+                ok &= SpiRead(0, 0x56, out t.Reg0_56);
+                ok &= SpiRead(5, 0x44, out t.Reg5_44);
+                ok &= SpiRead(6, 0x53, out t.Reg6_53);
+                ok &= SpiRead(6, 0x57, out t.Reg6_57);
+                ok &= SpiRead(6, 0x6B, out t.Reg6_6B);
+                ok &= SpiRead(7, 0x42, out t.Reg7_42);
+                ok &= SpiRead(7, 0x51, out t.Reg7_51);
+                ok &= SpiRead(7, 0x53, out t.Reg7_53);
+                ok &= SpiRead(7, 0x7C, out t.Reg7_7C);
+                ok &= SpiRead(7, 0x7D, out t.Reg7_7D);
+                ok &= SpiRead(12, 0x4D, out t.Reg12_4D);
+                ok &= SpiRead(12, 0x6B, out t.Reg12_6B);
+                ok &= SpiRead(24, 0x40, out t.Reg24_40);
+                ok &= SpiRead(24, 0x41, out t.Reg24_41);
+                ok &= SpiRead(24, 0x44, out t.Reg24_44);
+                ok &= SpiRead(24, 0x46, out t.Reg24_46);
+                ok &= SpiRead(24, 0x54, out t.Reg24_54);
+                t.Valid = ok;
+                // 探测 v1.06.00+ 板载 Flash 持久化能力 (op=4)
+                bool pAct; byte pf, pdz, pla, plb;
+                if (ReadPersistentSensor(out pAct, out pf, out pdz, out pla, out plb))
+                {
+                    t.PersistSupported = true;
+                    t.PersistActive = pAct;
+                    t.PersistFlags = pf;
+                    t.PersistDeadzone = pdz;
+                    t.PersistLandA = pla;
+                    t.PersistLandB = plb;
+                }
+            }
+            return snap;
+        }
+
+        // === 原生写入 API（全部读回验证） ===
+        public bool SetPollingRate(int hz)
+        {
+            byte code = HzToCode(hz);
+            if (code == 0) return false;
+            byte[] o;
+            // 同时写运行态与持久态（selector 0 和 1）
+            MouseCmd(0, 0x40, new byte[] { 0, code }, 2, out o);
+            if (!MouseCmd(0, 0x40, new byte[] { 1, code }, 2, out o)) return false;
+            Thread.Sleep(200);
+            return MouseCmd(0, 0xC0, new byte[] { 1, 0 }, 2, out o) && o[1] == code;
+        }
+
+        public bool SetDpiStages(List<DpiStage> stages, int activeStage)
+        {
+            if (stages == null || stages.Count < 1 || stages.Count > 5) return false;
+            if (activeStage < 1 || activeStage > stages.Count) activeStage = 1;
+            int[] factory = new[] { 400, 800, 1600, 3200, 6400 };
+            byte[] req = new byte[80];
+            req[0] = 1;
+            req[1] = (byte)activeStage;
+            req[2] = (byte)stages.Count;
+            for (int i = 0; i < stages.Count; i++)
+            {
+                int x = NormalizeDpi(stages[i].X);
+                int y = NormalizeDpi(stages[i].Y);
+                ushort ex = stages[i].Extra != 0 ? stages[i].Extra : (ushort)factory[i];
+                int off = 3 + 7 * i;
+                req[off] = (byte)(i + 1);
+                req[off + 1] = (byte)(x >> 8); req[off + 2] = (byte)(x & 0xFF);
+                req[off + 3] = (byte)(y >> 8); req[off + 4] = (byte)(y & 0xFF);
+                req[off + 5] = (byte)(ex >> 8); req[off + 6] = (byte)(ex & 0xFF);
+            }
+            byte[] o;
+            if (!MouseCmd(4, 0x06, req, 80, out o)) return false;
+            // 读回核对
+            byte[] rd = new byte[80]; rd[0] = 1;
+            if (!MouseCmd(4, 0x86, rd, 80, out o)) return false;
+            return o[1] == activeStage && o[2] == stages.Count;
+        }
+
+        public bool SetLod(bool asymmetric, int preset, int lift, int land)
+        {
+            byte[] o;
+            if (!asymmetric)
+            {
+                if (preset < 0 || preset > 2) return false;
+                if (!MouseCmd(11, 0x03, new byte[] { 0, 4, 1 }, 3, out o)) return false;
+                if (!MouseCmd(11, 0x0B, new byte[] { 0, 4, 1, (byte)preset }, 4, out o)) return false;
+                return MouseCmd(11, 0x8B, new byte[] { 0, 4, 0, 0 }, 4, out o) && o[2] == 1 && o[3] == preset;
+            }
+            else
+            {
+                if (lift < 2 || lift > 26 || land < 1 || land >= lift) return false;
+                if (!MouseCmd(11, 0x03, new byte[] { 0, 4, 1 }, 3, out o)) return false;
+                if (!MouseCmd(11, 0x0B, new byte[] { 0, 4, 4, 0 }, 4, out o)) return false;
+                if (!MouseCmd(11, 0x05, new byte[] { 0, 4, (byte)(lift - 1), (byte)(land - 1) }, 4, out o)) return false;
+                return MouseCmd(11, 0x85, new byte[] { 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 11, out o) &&
+                       o[3] == (lift - 1) && o[4] == (land - 1);
+            }
+        }
+
+        public bool SetSleep(int sec)
+        {
+            if (sec < 0 || sec > 65535) return false;
+            byte[] o;
+            if (!MouseCmd(7, 0x03, new byte[] { (byte)(sec >> 8), (byte)(sec & 0xFF) }, 2, out o)) return false;
+            return MouseCmd(7, 0x83, new byte[2], 2, out o) && (((o[0] << 8) | o[1]) == sec);
+        }
+
+        public bool SetLowBattery(int pct)
+        {
+            if (pct < 5 || pct > 100) return false;
+            byte raw = (byte)((pct * 255 + 50) / 100);
+            byte[] o;
+            if (!MouseCmd(7, 0x01, new byte[] { raw }, 1, out o)) return false;
+            return MouseCmd(7, 0x81, new byte[1], 1, out o) && ((o[0] * 100 + 127) / 255 == pct);
+        }
+
+        public bool SetDongleLeds(byte led0, byte led1, byte led2)
+        {
+            byte[] o;
+            if (!ReceiverCmd(7, 0x15, new byte[] { led0, led1, led2 }, 3, out o)) return false;
+            return ReceiverCmd(7, 0x95, new byte[3], 3, out o) && o[0] == led0 && o[1] == led1 && o[2] == led2;
+        }
+
+        public bool SetDynSensitivity(bool enabled, int mode, int threshold)
+        {
+            if (mode < 0 || mode > 3 || threshold < 0 || threshold > 250) return false;
+            byte[] o;
+            if (!MouseCmd(11, 0x10, new byte[] { 1, (byte)(enabled ? 1 : 0) }, 2, out o)) return false;
+            if (!MouseCmd(11, 0x11, new byte[] { 1, (byte)mode }, 2, out o)) return false;
+            if (!MouseCmd(11, 0x12, new byte[] { 1, (byte)mode, (byte)threshold }, 3, out o)) return false;
+            MouseCmd(11, 0x12, new byte[] { 0, (byte)mode, (byte)threshold }, 3, out o);
+            return MouseCmd(11, 0x90, new byte[] { 0, 0 }, 2, out o) && (o[1] != 0) == enabled;
+        }
+
+        public bool SetRotationAngle(int deg)
+        {
+            if (deg < -44 || deg > 44) return false;
+            byte[] o;
+            byte en = (byte)(deg != 0 ? 1 : 0);
+            if (!MouseCmd(11, 0x14, new byte[] { 1, en, unchecked((byte)(sbyte)deg) }, 3, out o)) return false;
+            return MouseCmd(11, 0x94, new byte[] { 0, 0, 0 }, 3, out o) &&
+                   ((o[1] != 0 ? (sbyte)o[2] : 0) == deg);
+        }
+
+        public bool WriteCustomCurve(float[] pts)
+        {
+            if (pts == null || pts.Length != CURVE_POINTS) return false;
+            for (int i = 0; i < CURVE_POINTS; i++)
+                if (float.IsNaN(pts[i]) || pts[i] < 0.10f || pts[i] > 5.00f) return false;
+            byte[] o;
+            int prevMode = 3;
+            if (MouseCmd(11, 0x91, new byte[] { 0, 0 }, 2, out o)) prevMode = o[1];
+            if (!MouseCmd(11, 0x11, new byte[] { 0, 3 }, 2, out o)) return false;
+            bool ok = true;
+            for (int start = 0; start < CURVE_POINTS; start += 16)
+            {
+                int chunk = Math.Min(16, CURVE_POINTS - start);
+                byte[] req = new byte[69];
+                req[0] = 1; req[1] = 3; req[2] = CURVE_POINTS; req[3] = (byte)start; req[4] = (byte)chunk;
+                for (int i = 0; i < chunk; i++)
+                    Array.Copy(BitConverter.GetBytes(pts[start + i]), 0, req, 5 + i * 4, 4);
+                if (!MouseCmd(11, 0x13, req, 5 + chunk * 4, out o)) { ok = false; break; }
+            }
+            if (prevMode != 3) MouseCmd(11, 0x11, new byte[] { 0, (byte)prevMode }, 2, out o);
+            return ok;
+        }
+
+        // === .v4p 配置文件序列化 / 反序列化（带 step-50 校验） ===
+        public static string SerializeProfile(DeviceSnapshot snap)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("ViperProfile4 1");
+            sb.AppendLine("PollingRate=" + snap.PollingRateHz);
+            sb.AppendLine("ActiveStage=" + snap.ActiveStage);
+            sb.AppendLine("StageCount=" + snap.Stages.Count);
+            for (int i = 0; i < snap.Stages.Count; i++)
+                sb.AppendLine(string.Format("Stage{0}={1},{2}", i + 1, NormalizeDpi(snap.Stages[i].X), NormalizeDpi(snap.Stages[i].Y)));
+            sb.AppendLine("LodAsymmetric=" + (snap.LodAsymmetric ? 1 : 0));
+            sb.AppendLine("LodPreset=" + snap.LodPreset);
+            sb.AppendLine("LodLift=" + snap.LodLift);
+            sb.AppendLine("LodLand=" + snap.LodLand);
+            sb.AppendLine("SleepSeconds=" + snap.SleepSeconds);
+            sb.AppendLine("LowBattery=" + snap.LowBatteryPercent);
+            sb.AppendLine("DynEnabled=" + (snap.DynEnabled ? 1 : 0));
+            sb.AppendLine("DynMode=" + snap.DynMode);
+            sb.AppendLine("DynThreshold=" + snap.DynThreshold);
+            sb.AppendLine("RotationAngle=" + snap.RotationAngle);
+            if (snap.HasDongleLeds)
+                sb.AppendLine(string.Format("DongleLeds={0},{1},{2}", snap.DongleLeds[0], snap.DongleLeds[1], snap.DongleLeds[2]));
+            if (snap.CustomCurveValid)
+            {
+                var c = new StringBuilder();
+                for (int i = 0; i < CURVE_POINTS; i++)
+                {
+                    if (i > 0) c.Append(',');
+                    c.Append(snap.CustomCurve[i].ToString("0.000", CultureInfo.InvariantCulture));
+                }
+                sb.AppendLine("CustomCurve250=" + c);
+            }
+            return sb.ToString();
+        }
+
+        public static DeviceSnapshot ParseProfile(string text)
+        {
+            var lines = text.Replace("\r\n", "\n").Split('\n');
+            if (lines.Length == 0 || !lines[0].Trim().StartsWith("ViperProfile4 "))
+                throw new FormatException("无效的 .v4p 配置文件头");
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 1; i < lines.Length; i++)
+            {
+                string l = lines[i].Trim();
+                int eq = l.IndexOf('=');
+                if (eq > 0) map[l.Substring(0, eq).Trim()] = l.Substring(eq + 1).Trim();
+            }
+            var snap = new DeviceSnapshot();
+            int tmp;
+            if (map.ContainsKey("PollingRate") && int.TryParse(map["PollingRate"], out tmp) && HzToCode(tmp) != 0)
+                snap.PollingRateHz = tmp;
+            if (map.ContainsKey("ActiveStage") && int.TryParse(map["ActiveStage"], out tmp))
+                snap.ActiveStage = Math.Max(1, Math.Min(5, tmp));
+            int sc = 1;
+            if (map.ContainsKey("StageCount") && int.TryParse(map["StageCount"], out tmp))
+                sc = Math.Max(1, Math.Min(5, tmp));
+            for (int i = 1; i <= sc; i++)
+            {
+                string key = "Stage" + i;
+                int x = 1600, y = 1600;
+                if (map.ContainsKey(key))
+                {
+                    var p = map[key].Split(',');
+                    if (p.Length >= 2)
+                    {
+                        int.TryParse(p[0], out x);
+                        int.TryParse(p[1], out y);
+                    }
+                }
+                snap.Stages.Add(new DpiStage { Index = i, X = NormalizeDpi(x), Y = NormalizeDpi(y) });
+            }
+            if (map.ContainsKey("LodAsymmetric")) snap.LodAsymmetric = map["LodAsymmetric"] == "1";
+            if (map.ContainsKey("LodPreset") && int.TryParse(map["LodPreset"], out tmp)) snap.LodPreset = Math.Max(0, Math.Min(2, tmp));
+            if (map.ContainsKey("LodLift") && int.TryParse(map["LodLift"], out tmp)) snap.LodLift = Math.Max(2, Math.Min(26, tmp));
+            if (map.ContainsKey("LodLand") && int.TryParse(map["LodLand"], out tmp)) snap.LodLand = Math.Max(1, Math.Min(snap.LodLift - 1, tmp));
+            if (map.ContainsKey("SleepSeconds") && int.TryParse(map["SleepSeconds"], out tmp)) snap.SleepSeconds = Math.Max(0, Math.Min(65535, tmp));
+            if (map.ContainsKey("LowBattery") && int.TryParse(map["LowBattery"], out tmp)) snap.LowBatteryPercent = Math.Max(5, Math.Min(100, tmp));
+            if (map.ContainsKey("DynEnabled")) snap.DynEnabled = map["DynEnabled"] == "1";
+            if (map.ContainsKey("DynMode") && int.TryParse(map["DynMode"], out tmp)) snap.DynMode = Math.Max(0, Math.Min(3, tmp));
+            if (map.ContainsKey("DynThreshold") && int.TryParse(map["DynThreshold"], out tmp)) snap.DynThreshold = Math.Max(0, Math.Min(250, tmp));
+            if (map.ContainsKey("RotationAngle") && int.TryParse(map["RotationAngle"], out tmp)) snap.RotationAngle = Math.Max(-44, Math.Min(44, tmp));
+            if (map.ContainsKey("DongleLeds"))
+            {
+                var p = map["DongleLeds"].Split(',');
+                if (p.Length == 3)
+                {
+                    snap.HasDongleLeds = true;
+                    byte.TryParse(p[0], out snap.DongleLeds[0]);
+                    byte.TryParse(p[1], out snap.DongleLeds[1]);
+                    byte.TryParse(p[2], out snap.DongleLeds[2]);
+                }
+            }
+            if (map.ContainsKey("CustomCurve250"))
+            {
+                var p = map["CustomCurve250"].Split(',');
+                if (p.Length == CURVE_POINTS)
+                {
+                    bool ok = true;
+                    for (int i = 0; i < CURVE_POINTS; i++)
+                    {
+                        float fv;
+                        if (!float.TryParse(p[i], NumberStyles.Float, CultureInfo.InvariantCulture, out fv) || fv < 0.10f || fv > 5.00f)
+                        { ok = false; break; }
+                        snap.CustomCurve[i] = fv;
+                    }
+                    snap.CustomCurveValid = ok;
+                }
+            }
+            return snap;
+        }
+    }
+}
