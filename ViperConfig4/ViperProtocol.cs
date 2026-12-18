@@ -1274,6 +1274,82 @@ namespace ViperConfig4
             return ok;
         }
 
+        // === 6 键板载自定义（基于 Suit2.bin 实证：Class 0x02 cmd 0x0C/0x8C, 10B） ===
+        // 注意：固件中 0x0C 的 button_id 查找循环无越界检查，必须严格校验白名单！
+        public static readonly byte[] SixButtonIds = new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05, 0x60 };
+        public static readonly byte[] ValidButtonIds = new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05, 0x60, 0x09, 0x0A };
+
+        public static bool IsValidButtonId(byte id)
+        {
+            for (int i = 0; i < ValidButtonIds.Length; i++)
+                if (ValidButtonIds[i] == id) return true;
+            return false;
+        }
+
+        public static byte[] GetDefaultButtonRecord(byte buttonId)
+        {
+            if (buttonId == 0x60) return new byte[] { 0x06, 0x01, 0x06, 0, 0, 0, 0 }; // 底部 DPI 键：循环
+            if (IsValidButtonId(buttonId)) return new byte[] { 0x01, 0x01, buttonId, 0, 0, 0, 0 };
+            return new byte[] { 0x00, 0x00, 0x00, 0, 0, 0, 0 };
+        }
+
+        public static bool HasLeftClickBinding(byte[] buttonIds, byte[][] records)
+        {
+            if (buttonIds == null || records == null) return false;
+            int n = Math.Min(buttonIds.Length, records.Length);
+            for (int i = 0; i < n; i++)
+            {
+                var r = records[i];
+                if (r != null && r.Length >= 3 && r[0] == 0x01 && r[2] == 0x01)
+                    return true;
+            }
+            return false;
+        }
+
+        public bool SetButtonRecord(byte buttonId, byte layer, byte[] rec7, bool persistToProfile1)
+        {
+            if (!IsValidButtonId(buttonId) || rec7 == null || rec7.Length != 7) return false;
+            byte lyr = (byte)(layer != 0 ? 1 : 0);
+            byte[] o;
+            bool ok = true;
+            if (persistToProfile1)
+            {
+                byte[] ba = new byte[10];
+                ba[0] = 1; ba[1] = buttonId; ba[2] = lyr;
+                Array.Copy(rec7, 0, ba, 3, 7);
+                ok &= MouseCmd(2, 0x0C, ba, 10, out o);
+            }
+            byte[] baLive = new byte[10];
+            baLive[0] = 0; baLive[1] = buttonId; baLive[2] = lyr;
+            Array.Copy(rec7, 0, baLive, 3, 7);
+            ok &= MouseCmd(2, 0x0C, baLive, 10, out o);
+            return ok;
+        }
+
+        public bool SetSixButtons(byte[][] records, bool zh, out string err)
+        {
+            err = "";
+            if (records == null || records.Length != SixButtonIds.Length)
+            {
+                err = zh ? "按键记录数量不正确（需 6 个）。" : "Expected 6 button records.";
+                return false;
+            }
+            if (!HasLeftClickBinding(SixButtonIds, records))
+            {
+                err = zh ? "为防止鼠标无法点击，至少需要保留一个「鼠标左键」！" : "At least one button must remain mapped to Left Click.";
+                return false;
+            }
+            for (int i = 0; i < SixButtonIds.Length; i++)
+            {
+                if (!SetButtonRecord(SixButtonIds[i], 0, records[i], true))
+                {
+                    err = string.Format(zh ? "写入按键 0x{0:X2} 失败，请确认鼠标已连接。" : "Failed writing button 0x{0:X2}.", SixButtonIds[i]);
+                    return false;
+                }
+            }
+            return true;
+        }
+
         // === .v4p 配置文件序列化 / 反序列化（带 step-50 校验） ===
         public static string SerializeProfile(DeviceSnapshot snap)
         {

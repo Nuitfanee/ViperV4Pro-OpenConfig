@@ -375,7 +375,7 @@ namespace ViperConfig4
         }
     }
 
-    public class MainForm : Form
+    public partial class MainForm : Form
     {
         static readonly Color C_BG      = Color.FromArgb(17, 20, 24);
         static readonly Color C_SIDE    = Color.FromArgb(21, 25, 31);
@@ -963,12 +963,11 @@ namespace ViperConfig4
             for (int i = 0; i < 5; i++)
             {
                 int idx = i;
-                int visualIdx = (i > 2) ? (i - 1) : i;
                 var b = new Button
                 {
-                    Location = new Point(10, 14 + visualIdx * 48),
+                    Location = new Point(10, 14 + i * 48),
                     Size = new Size(164, 40),
-                    Visible = (i != 2),
+                    Visible = true,
                     FlatStyle = FlatStyle.Flat,
                     TextAlign = ContentAlignment.MiddleLeft,
                     Padding = new Padding(12, 0, 0, 0),
@@ -983,7 +982,7 @@ namespace ViperConfig4
             }
             _btnSponsor = new Button
             {
-                Location = new Point(10, 224),
+                Location = new Point(10, 272),
                 Size = new Size(164, 36),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(40, 22, 34),
@@ -1121,8 +1120,10 @@ namespace ViperConfig4
             BuildPagePerformance(_pages[0]);
             BuildPageDynamic(_pages[1]);
             BuildPageSensor(_pages[0]);
+            BuildPageKeysAndMacros(_pages[2]);
             BuildPageLab(_pages[3]);
             BuildPageFirmware(_pages[4]);
+            InitKeysAndMacrosLifecycle();
             SwitchTab(0);
         }
 
@@ -1535,7 +1536,7 @@ namespace ViperConfig4
             // Card 1: 8000Hz 实时帧间隔与抖动仪
             var cRaw = new CardPanel { Location = new Point(0, 0), Size = new Size(CARD_W, 294), CardTitle = L("8000Hz Raw Input 帧间隔 & 抖动实测仪", "8000 Hz Raw Input Timing Lab"), CardSubtitle = L("微秒级 QPC · 绿虚线为 125 µs (8K) 标准周期", "Microsecond QPC · Green dashed line = 125 µs (8K) target") };
             _chkRawMeasure = new CheckBox { Text = L("开启实时采样（勾选后请画圈移动鼠标）", "Enable Live Sampling (swirl mouse in circles)"), Location = new Point(16, 50), AutoSize = true, ForeColor = C_ACCENT, Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold) };
-            _chkRawMeasure.CheckedChanged += (s, e) => ToggleRawInput(_chkRawMeasure.Checked);
+            _chkRawMeasure.CheckedChanged += (s, e) => ToggleRawInput(_chkRawMeasure.Checked || (_chkMatchActive != null && _chkMatchActive.Checked));
             _btnRawReset = MakeMiniBtn(L("清零统计", "Reset Stats"), new Point(CARD_W - 114, 46), 98);
             _btnRawReset.Click += (s, e) => {
                 _recentIntervalsUs.Clear(); _peakHz = 0; _totalPackets = 0; _lastQpc = 0;
@@ -1546,8 +1547,11 @@ namespace ViperConfig4
             cRaw.Controls.AddRange(new Control[] { _chkRawMeasure, _btnRawReset, _lblRawStats, _timingGraph });
             p.Controls.Add(cRaw);
 
-            // Card 2: 板载按键映射（暗黑自绘表头与行，拒绝刺眼白条）
-            var cBtn = new CardPanel { Location = new Point(0, 306), Size = new Size(CARD_W, 244), CardTitle = L("板载按键双层映射（只读视图）", "Onboard Button Bindings (Read-Only)"), CardSubtitle = L("标准层与 Hypershift 层当前板载动作码", "Current onboard action codes for Layer 0 & Hypershift") };
+            // Card 2: 鼠标灵敏度配对（Sensitivity Matcher）
+            BuildSensitivityMatcherCard(p, 306);
+
+            // Card 3: 板载按键映射（暗黑自绘表头与行，拒绝刺眼白条）
+            var cBtn = new CardPanel { Location = new Point(0, 504), Size = new Size(CARD_W, 244), CardTitle = L("板载按键双层映射（只读视图）", "Onboard Button Bindings (Read-Only)"), CardSubtitle = L("标准层与 Hypershift 层当前板载动作码", "Current onboard action codes for Layer 0 & Hypershift") };
             _lvButtons = new ListView
             {
                 Location = new Point(16, 48), Size = new Size(CARD_W - 32, 180),
@@ -1806,8 +1810,8 @@ namespace ViperConfig4
         {
             _navBtns[0].Text = _zh ? "⚡  性能与传感器" : "⚡  Performance";
             _navBtns[1].Text = _zh ? "📈  动态与角度" : "📈  Dynamic & Angle";
-            _navBtns[2].Text = _zh ? "🔬  传感器与 8K" : "🔬  Sensor & 8K";
-            _navBtns[3].Text = _zh ? "⏱  8K 实测与按键" : "⏱  8K Lab & Keys";
+            _navBtns[2].Text = _zh ? "⌨  按键与宏" : "⌨  Keys & Macros";
+            _navBtns[3].Text = _zh ? "⏱  8K 实测与配对" : "⏱  8K Lab & Match";
             string dot = _hasNewFirmware ? " ●" : "";
             _navBtns[4].Text = (_zh ? "🔄  固件与更新" : "🔄  Firmware") + dot;
             _btnRefresh.Text = _zh ? "刷新" : "Scan";
@@ -1832,6 +1836,7 @@ namespace ViperConfig4
                 BuildPagePerformance(_pages[0]);
                 BuildPageDynamic(_pages[1]);
                 BuildPageSensor(_pages[0]);
+                BuildPageKeysAndMacros(_pages[2]);
                 BuildPageLab(_pages[3]);
                 BuildPageFirmware(_pages[4]);
                 ApplyLanguage();
@@ -2280,6 +2285,8 @@ namespace ViperConfig4
                 }
             }
             finally { _loadingUi = false; }
+            BindButtonsToUi();
+            UpdateMatcherUi();
         }
 
         void UpdateHistoryButtons()
@@ -2631,26 +2638,31 @@ namespace ViperConfig4
 
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == WM_INPUT && _chkRawMeasure != null && _chkRawMeasure.Checked)
+            if (m.Msg == WM_INPUT && ((_chkRawMeasure != null && _chkRawMeasure.Checked) || (_chkMatchActive != null && _chkMatchActive.Checked)))
             {
-                uint sz = 0;
                 uint hdrSize = (uint)Marshal.SizeOf(typeof(RAWINPUTHEADER));
-                GetRawInputData(m.LParam, RID_INPUT, IntPtr.Zero, ref sz, hdrSize);
-                if (sz > 0)
+                if (_chkMatchActive != null && _chkMatchActive.Checked)
+                    ProcessSensMatcherPacket(m.LParam, hdrSize);
+                if (_chkRawMeasure != null && _chkRawMeasure.Checked)
                 {
-                    long now = Stopwatch.GetTimestamp();
-                    if (_lastQpc != 0)
+                    uint sz = 0;
+                    GetRawInputData(m.LParam, RID_INPUT, IntPtr.Zero, ref sz, hdrSize);
+                    if (sz > 0)
                     {
-                        double us = (now - _lastQpc) * 1000000.0 / Stopwatch.Frequency;
-                        if (us >= 25.0 && us <= 2500.0)
+                        long now = Stopwatch.GetTimestamp();
+                        if (_lastQpc != 0)
                         {
-                            _recentIntervalsUs.Add(us);
-                            if (_recentIntervalsUs.Count > 400) _recentIntervalsUs.RemoveAt(0);
-                            _timingGraph.AddSample(us);
-                            _totalPackets++;
+                            double us = (now - _lastQpc) * 1000000.0 / Stopwatch.Frequency;
+                            if (us >= 25.0 && us <= 2500.0)
+                            {
+                                _recentIntervalsUs.Add(us);
+                                if (_recentIntervalsUs.Count > 400) _recentIntervalsUs.RemoveAt(0);
+                                _timingGraph.AddSample(us);
+                                _totalPackets++;
+                            }
                         }
+                        _lastQpc = now;
                     }
-                    _lastQpc = now;
                 }
             }
             base.WndProc(ref m);
@@ -2658,6 +2670,7 @@ namespace ViperConfig4
 
         void RefreshTimingUi()
         {
+            if (_currentTab == 3 && _chkMatchActive != null && _chkMatchActive.Checked) UpdateMatcherUi();
             if (_currentTab != 3 || _recentIntervalsUs.Count < 4) return;
             double sum = 0;
             int n = _recentIntervalsUs.Count;
