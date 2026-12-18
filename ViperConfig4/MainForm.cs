@@ -645,6 +645,7 @@ namespace ViperConfig4
                 {
                     using (var mf = new Font("Microsoft YaHei UI", 7.4f))
                     {
+                        float prevRight = -100f;
                         for (int i = 0; i < Markers.Count; i++)
                         {
                             var mk = Markers[i];
@@ -657,9 +658,11 @@ namespace ViperConfig4
                                 SizeF sz = g.MeasureString(mk.Label, mf);
                                 float lx = mx - sz.Width / 2f;
                                 if (lx < 0f) lx = 0f;
+                                if (lx < prevRight + 6f) lx = prevRight + 6f;
                                 if (lx + sz.Width > Width) lx = Width - sz.Width;
                                 using (var tb = new SolidBrush(Color.FromArgb(Enabled ? 195 : 100, mc)))
                                     g.DrawString(mk.Label, mf, tb, lx, ty + th / 2f + 8f);
+                                prevRight = lx + sz.Width;
                             }
                         }
                     }
@@ -1202,12 +1205,12 @@ namespace ViperConfig4
                 L("③ 16K 高频跟手", "③ 16K Sync"),
                 L("④ 自由高响应", "④ Free Async")
             };
-            string[] pBadges = { L("默认", "Stock"), L("推荐", "Best"), L("进阶", "Pro"), L("类 V3", "V3 Feel") };
+            string[] pBadges = { L("默认", "Stock"), L("推荐", "Best"), L("进阶", "Pro"), L("类 V3P", "V3P Feel") };
             string[] pSubs   = {
                 L("官方出厂手感，较稳偏柔\n适合日常使用或做基准对比", "Factory default smooth feel\nStable baseline comparison"),
                 L("保留帧同步，去除粘滞感\n起手干脆稳准 · 竞技首选", "8K Frame Sync, zero lag feel\nSnappy · Competitive pick"),
                 L("高频帧同步，微调更敏锐\n适合高刷屏长跟枪与快定位", "High-freq sync, sharp micro-aim\nGreat for high-Hz tracking"),
-                L("关闭帧同步，还原 V3 冲劲\n急停甩枪更直接 · 随时切回", "Frame Sync OFF, raw V3 punch\nAuto-retrains on exit (00E6)")
+                L("关闭帧同步，还原 V3P 冲劲\n急停甩枪更直接 · 随时切回", "Frame Sync OFF, raw V3P punch\nAuto-retrains on exit (00E6)")
             };
             Color[] pCols = {
                 Color.FromArgb(148, 163, 184),
@@ -1374,7 +1377,7 @@ namespace ViperConfig4
             int halfW = (CARD_W - 44) / 2;
             // 左：帧同步开关
             cSw.Controls.Add(new Label { Text = L("帧同步开关 (Frame Sync)", "Frame Sync"), Location = new Point(16, 40), AutoSize = true, ForeColor = C_TEXT, Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Bold) });
-            cSw.Controls.Add(new Label { Text = L("开 = 稳准锁相 · 关 = 自由异步（类 V3 冲劲，切回自动校准）", "ON = locked & steady · OFF = raw async (auto-retrains)"), Location = new Point(16, 60), Size = new Size(halfW - 60, 16), ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 7.9f) });
+            cSw.Controls.Add(new Label { Text = L("开 = 稳准锁相 · 关 = 自由异步（类 V3P 冲劲，切回自动校准）", "ON = locked & steady · OFF = raw async (V3P feel)"), Location = new Point(16, 60), Size = new Size(halfW - 60, 16), ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 7.9f) });
             _lblFsPersist = new Label { Text = "", Location = new Point(196, 42), Size = new Size(136, 16), ForeColor = C_ACCENT, Font = new Font("Microsoft YaHei UI", 7.8f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight };
             _tglFrameSync = new ToggleSwitch { Location = new Point(halfW - 38, 44), OnColor = C_ACCENT, Enabled = false };
             _tglFrameSync.CheckedChanged += (s, e) => { if (!_loadingUi) OnFrameSyncOr16KToggled(); };
@@ -1393,7 +1396,7 @@ namespace ViperConfig4
             // Card 3: 死区与落地平滑顺滑滑轨 + 通俗开关（点底部「应用」存入板载）
             var cAdv = new CardPanel { Location = new Point(0, 348), Size = new Size(CARD_W, 256), CardTitle = L("手感精细调校（板载掉电持久化）", "Fine Feel Tuning (Onboard Flash Persistent)"), CardSubtitle = L("拖动滑轨可实时查看手感提示，修改后点击右下角「应用」存入鼠标板载", "Drag sliders for live feel hints — click Apply to save to mouse Flash") };
             _lblHookNotice = new Label { Location = new Point(16, 42), Size = new Size(590, 18), ForeColor = C_WARN, UseMnemonic = false, Font = new Font("Microsoft YaHei UI", 8.3f), Text = "" };
-            _btnRestoreSensor = MakeMiniBtn(L("一键恢复 V4 原厂基线", "Restore Stock Baseline"), new Point(CARD_W - 204, 38), 188);
+            _btnRestoreSensor = MakeMiniBtn(L("一键恢复 V4P 原厂基线", "Restore V4P Baseline"), new Point(CARD_W - 204, 38), 188);
             _btnRestoreSensor.BackColor = Color.FromArgb(46, 36, 26);
             _btnRestoreSensor.ForeColor = C_WARN;
             _btnRestoreSensor.Click += (s, e) => RestoreSensorBaseline();
@@ -1413,8 +1416,8 @@ namespace ViperConfig4
             };
             _sldDeadzone.Markers.Add(new SliderMarker(0, L("0 零门槛", "0 Off"), C_ACCENT));
             _sldDeadzone.Markers.Add(new SliderMarker(20, L("20 轻稳", "20"), Color.FromArgb(148, 163, 184)));
-            _sldDeadzone.Markers.Add(new SliderMarker(32, L("32 V3", "32 V3"), Color.FromArgb(251, 191, 36)));
-            _sldDeadzone.Markers.Add(new SliderMarker(40, L("40 V4", "40 V4"), Color.FromArgb(248, 113, 113)));
+            _sldDeadzone.Markers.Add(new SliderMarker(32, L("32 V3P默认", "32 V3P"), Color.FromArgb(251, 191, 36)));
+            _sldDeadzone.Markers.Add(new SliderMarker(40, L("40 V4P默认", "40 V4P"), Color.FromArgb(248, 113, 113)));
             _sldDeadzone.Markers.Add(new SliderMarker(63, L("63 最大", "63"), Color.FromArgb(148, 163, 184)));
             _sldDeadzone.ValueChanged += (s, e) => _lblDzVal.Text = DescribeDeadzone(_sldDeadzone.Value, _zh);
 
@@ -1432,10 +1435,10 @@ namespace ViperConfig4
                 FormatBubble = (v) => DescribeLanding(v, _zh)
             };
             _sldLanding.Markers.Add(new SliderMarker(0, L("0 零平滑", "0 Off"), Color.FromArgb(56, 189, 248)));
-            _sldLanding.Markers.Add(new SliderMarker(2, "", C_ACCENT)); // 2 极脆推荐：仅显示绿点，避免与 0 重叠（气泡与右侧有完整标注）
+            _sldLanding.Markers.Add(new SliderMarker(2, L("2 V3P默认(等效)", "2 V3P"), C_ACCENT));
             _sldLanding.Markers.Add(new SliderMarker(8, L("8 轻柔", "8 Light"), Color.FromArgb(148, 163, 184)));
             _sldLanding.Markers.Add(new SliderMarker(16, L("16 偏柔", "16 Soft"), Color.FromArgb(251, 191, 36)));
-            _sldLanding.Markers.Add(new SliderMarker(32, L("32 V4原厂", "32 V4"), Color.FromArgb(248, 113, 113)));
+            _sldLanding.Markers.Add(new SliderMarker(32, L("32 V4P默认", "32 V4P"), Color.FromArgb(248, 113, 113)));
             _sldLanding.ValueChanged += (s, e) => _lblLandVal.Text = DescribeLanding(_sldLanding.Value, _zh);
 
             // 3 个通俗复选框（横排紧凑，全部人话解释）
@@ -1495,9 +1498,9 @@ namespace ViperConfig4
             if (v == 0) return zh ? "0 · 零门槛（极致灵敏 · 推荐）" : "0 · OFF (Instant · Best)";
             if (v < 20) return string.Format(zh ? "{0} · 极敏微调" : "{0} · Ultra-Sensitive", v);
             if (v < 32) return string.Format(zh ? "{0} · 轻度稳手" : "{0} · Light Steady", v);
-            if (v == 32) return zh ? "32 · V3 Pro 原厂基准" : "32 · V3 Stock Baseline";
+            if (v == 32) return zh ? "32 · V3P 默认基准" : "32 · V3P Stock Baseline";
             if (v < 40) return string.Format(zh ? "{0} · 略偏稳重" : "{0} · Slightly Firm", v);
-            if (v == 40) return zh ? "40 · V4 Pro 原厂默认" : "40 · V4 Stock Default";
+            if (v == 40) return zh ? "40 · V4P 原厂默认" : "40 · V4P Stock Default";
             if (v >= 60) return string.Format(zh ? "{0} · 最大抑制" : "{0} · Max Filter", v);
             return string.Format(zh ? "{0} · 重度死区" : "{0} · Heavy Filter", v);
         }
@@ -1505,11 +1508,12 @@ namespace ViperConfig4
         static string DescribeLanding(int v, bool zh)
         {
             if (v == 0) return zh ? "0 · 零平滑极限（完全关闭）" : "0 · Zero Smooth (OFF)";
+            if (v == 2) return zh ? "2 · V3P 默认等效（极脆 · 推荐）" : "2 · V3P Equivalent (Crisp · Best)";
             if (v <= 3) return string.Format(zh ? "{0} · 极脆低阻尼（推荐）" : "{0} · Crisp Low-Damp (Best)", v);
             if (v <= 7) return string.Format(zh ? "{0} · 轻度平滑" : "{0} · Light Smooth", v);
             if (v <= 15) return string.Format(zh ? "{0} · 适中柔滑" : "{0} · Medium Smooth", v);
             if (v < 32) return string.Format(zh ? "{0} · 较强阻尼" : "{0} · Soft / Strong", v);
-            return zh ? "32 · V4 Pro 原厂（重阻尼）" : "32 · V4 Stock (Heavy)";
+            return zh ? "32 · V4P 原厂默认（重阻尼）" : "32 · V4P Stock (Heavy)";
         }
 
         static void LandingSliderToRegs(int v, out byte landA, out byte landB)
