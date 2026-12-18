@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # ViperV4Pro-OpenConfig — 非盈利开源研究项目 / Non-Profit Research Project
 # Original Author: Qiye-Theideamaker (https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig)
 # 【严禁商用 · 严禁转载 · 允许署名二次开发（二次产物亦不得商用）】详见 LICENSE。
@@ -8,13 +8,13 @@ $ErrorActionPreference = 'Stop'
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
-$pbOut = Join-Path $dir 'PatchBuilderV6.exe'
-$pbSrc = Join-Path $dir 'PatchBuilderV6.cs'
-Write-Output 'Building PatchBuilderV6.exe...'
+$pbOut = Join-Path $dir 'PatchBuilderV7.exe'
+$pbSrc = Join-Path $dir 'PatchBuilderV7.cs'
+Write-Output 'Building PatchBuilderV7.exe (v1.07.00)...'
 & $csc /nologo /optimize+ /platform:x64 `
     /r:System.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
     "/out:$pbOut" $pbSrc
-if ($LASTEXITCODE -ne 0) { throw "PatchBuilderV6 build failed ($LASTEXITCODE)" }
+if ($LASTEXITCODE -ne 0) { throw "PatchBuilderV7 build failed ($LASTEXITCODE)" }
 
 $labOut = Join-Path $dir 'ViperV4Lab.exe'
 $labSrc = Join-Path $dir 'ViperV4Lab.cs'

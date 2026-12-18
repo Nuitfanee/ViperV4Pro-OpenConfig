@@ -86,6 +86,10 @@ namespace ViperConfig4
         public int AngleSnapping { get { return Reg0_56 == 0x00 ? 0 : (Reg0_56 == 0x0D ? 1 : -1); } }
         public bool CpiDownshift { get { return (Reg5_44 & 0x40) != 0; } }
         public int DeadzoneRaw { get { return Reg6_6B & 0x3F; } }
+        public bool FrameSyncEnabled { get { return !(Reg24_40 == 0x00 && Reg24_46 == 0x00); } }
+        public bool Is16KActive { get { return Reg24_41 == 0x10 && Reg24_46 == 0x80 && Reg24_40 == 0x41; } }
+        public bool PersistOc16K { get { return PersistActive && (PersistFlags & 0x08) != 0; } }
+        public bool PersistFrameSyncOff { get { return PersistActive && (PersistFlags & 0x10) != 0; } }
 
         public string ModeSummary(bool zh)
         {
@@ -523,9 +527,26 @@ namespace ViperConfig4
             return true;
         }
 
+        public static bool IsPersistV7(string fwVer)
+        {
+            if (string.IsNullOrEmpty(fwVer)) return false;
+            string[] parts = fwVer.Trim().Split('.');
+            int maj, min;
+            if (parts.Length >= 2 && int.TryParse(parts[0], out maj) && int.TryParse(parts[1], out min))
+                return maj > 1 || (maj == 1 && min >= 7);
+            return false;
+        }
+
         public bool WritePersistentSensor(bool disableRest, bool angleSnap, bool downshift, byte deadzone, byte landA, byte landB)
         {
-            byte flags = (byte)((disableRest ? 1 : 0) | (angleSnap ? 2 : 0) | (downshift ? 4 : 0));
+            return WritePersistentSensor(disableRest, angleSnap, downshift, deadzone, landA, landB, false, false);
+        }
+
+        public bool WritePersistentSensor(bool disableRest, bool angleSnap, bool downshift, byte deadzone, byte landA, byte landB, bool oc16k, bool frameSyncOff)
+        {
+            // 帧同步关闭（自由异步）与 16K 锁相互斥
+            if (frameSyncOff) oc16k = false;
+            byte flags = (byte)((disableRest ? 1 : 0) | (angleSnap ? 2 : 0) | (downshift ? 4 : 0) | (oc16k ? 8 : 0) | (frameSyncOff ? 16 : 0));
             byte[] o; int st;
             if (!Exchange(MOUSE_TX, 11, 0x86, new byte[] { 3, flags, (byte)(deadzone & 0x3F), landA, landB }, 5, out o, out st))
                 return false;
@@ -547,12 +568,12 @@ namespace ViperConfig4
 
         public bool RestoreStock8kSensorBaseline()
         {
-            // 若当前处于 ⑤ 异步态，先自动软重训 40 拍 8K 锁相
-            bool dummyRetrained; string dummyNote;
-            EnsureClean8KLock(out dummyRetrained, out dummyNote);
-            // 若为 v1.06.00+，同时清除板载 Flash 持久化标志再恢复原厂 8K 基线寄存器
+            // 若为 v1.06.00+，必须先清除板载 Flash 持久化标志，防止 EnsureClean8KLock 触发 Mode A 时 v1.07.00 再次关闭帧同步
             bool dummyAct; byte a, b, c, d;
             if (ReadPersistentSensor(out dummyAct, out a, out b, out c, out d)) ClearPersistentSensor();
+            // 若当前处于异步态，自动软重训 40 拍 8K 锁相
+            bool dummyRetrained; string dummyNote;
+            EnsureClean8KLock(out dummyRetrained, out dummyNote);
             bool ok = true;
             ok &= SpiWriteVerified(24, 0x41, 0x11);   // 恢复 8K 锁相分频 0x11（不写 b24:40=00）
             ok &= SpiModifyBits(0, 0x40, 0x80, 0x80); // DisableRest = ON
@@ -615,6 +636,13 @@ namespace ViperConfig4
             string retrainNote = "";
             if (presetIdx <= 2)
             {
+                // 若启用了持久化且当前为异步，必须先清掉 frameSyncOff (bit4)，否则 Mode A 退出钩子会再次关掉锁相
+                if (persistSupported)
+                {
+                    bool pAct; byte pf, pdz, pla, plb;
+                    if (ReadPersistentSensor(out pAct, out pf, out pdz, out pla, out plb) && pAct && (pf & 0x10) != 0)
+                        WritePersistentSensor((pf & 1) != 0, (pf & 2) != 0, (pf & 4) != 0, pdz, pla, plb, false, false);
+                }
                 if (!EnsureClean8KLock(out retrained, out retrainNote))
                 {
                     detail = retrainNote;
@@ -655,7 +683,7 @@ namespace ViperConfig4
             {
                 // ③ 16K 无损锁相 · 极脆版（绝不写 b24:40=00，保留 40 拍锁相前提下单字节写 b24:41=0x10）
                 if (persistSupported)
-                    ok &= WritePersistentSensor(true, false, false, 0x00, 0x02, 0x02);
+                    ok &= WritePersistentSensor(true, false, false, 0x00, 0x02, 0x02, true, false);
                 else
                 {
                     ok &= SpiModifyBits(0, 0x40, 0x80, 0x80);
@@ -665,13 +693,13 @@ namespace ViperConfig4
                     ok &= WriteLandingSmoothing(0x02, 0x02);
                 }
                 ok &= SpiWriteVerified(24, 0x41, 0x10);
-                detail = (retrained ? retrainNote + "，" : "") + "已切至 ③ 16K 高频跟手模式";
+                detail = (retrained ? retrainNote + "，" : "") + "已切至 ③ 16K 高频跟手模式（v1.07.00+ 重启保持）";
             }
             else if (presetIdx == 3)
             {
                 // ④ 自由异步 · 极脆版（关锁相 + b6:53=01 + 02/02；无线切回 ①~③ 自动软重训免重启）
                 if (persistSupported)
-                    ok &= WritePersistentSensor(true, false, false, 0x00, 0x02, 0x02);
+                    ok &= WritePersistentSensor(true, false, false, 0x00, 0x02, 0x02, false, true);
                 else
                 {
                     ok &= SpiModifyBits(0, 0x40, 0x80, 0x80);
@@ -686,7 +714,56 @@ namespace ViperConfig4
                 ok &= SpiWrite(7, 0x40, 0x41);
                 ok &= SpiWriteVerified(6, 0x53, 0x01);
                 ok &= SpiWrite(7, 0x40, 0x40);
-                detail = "已切至 ④ 自由高响应模式（类 V3 冲劲，切回 ①~③ 自动校准无需重启）";
+                detail = "已切至 ④ 自由高响应模式（v1.07.00+ 重启保持，切回自动校准）";
+            }
+            return ok;
+        }
+
+        // 独立切换帧同步与 16K 高频锁相（保持当前死区/落地平滑/其他开关不变，并写入板载 Flash）
+        public bool ApplyFrameSyncAnd16K(SensorTelemetry cur, bool frameSyncOn, bool oc16k, bool isV7, bool zh, out string detail)
+        {
+            detail = "";
+            if (!frameSyncOn) oc16k = false;
+            bool ok = true;
+            bool disRest = cur.Valid ? cur.DisableRest : true;
+            bool angSnap = cur.Valid && cur.AngleSnapping == 1;
+            bool downsh  = cur.Valid && cur.CpiDownshift;
+            byte dz      = cur.Valid ? (byte)cur.DeadzoneRaw : (byte)0x00;
+            byte landA   = cur.Valid ? cur.Reg12_4D : (byte)0x02;
+            byte landB   = cur.Valid ? cur.Reg24_54 : (byte)0x02;
+
+            if (frameSyncOn)
+            {
+                // 先把 frameSyncOff 清零落盘，再软重训 40 拍锁相
+                if (cur.PersistSupported)
+                    ok &= WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, oc16k, false);
+                bool retrained; string note;
+                if (!EnsureClean8KLock(out retrained, out note))
+                {
+                    detail = note;
+                    return false;
+                }
+                ok &= SpiWriteVerified(24, 0x41, oc16k ? (byte)0x10 : (byte)0x11);
+                string tail = isV7 ? (zh ? "（已写入板载，重启有效）" : " (saved to Flash — persists reboot)")
+                                   : (zh ? "（当前 v1.06 仅本次有效，刷入 v1.07.00 可重启保持）" : " (live only on v1.06; update to v1.07.00 to persist)");
+                if (oc16k)
+                    detail = (retrained ? note + "，" : "") + (zh ? "帧同步已开 · 16K 高频已开启" : "Frame Sync ON · 16K Active") + tail;
+                else
+                    detail = (retrained ? note + "，" : "") + (zh ? "帧同步已开启（8K 锁相）" : "Frame Sync ON (8K Lock)") + tail;
+            }
+            else
+            {
+                if (cur.PersistSupported)
+                    ok &= WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, false, true);
+                ok &= SpiWriteVerified(24, 0x40, 0x00);
+                ok &= SpiWriteVerified(24, 0x41, 0x11);
+                ok &= SpiWriteVerified(24, 0x46, 0x00);
+                ok &= SpiWrite(7, 0x40, 0x41);
+                ok &= SpiWriteVerified(6, 0x53, 0x01);
+                ok &= SpiWrite(7, 0x40, 0x40);
+                string tail = isV7 ? (zh ? "（已写入板载，重启有效）" : " (saved to Flash — persists reboot)")
+                                   : (zh ? "（当前 v1.06 仅本次有效，刷入 v1.07.00 可重启保持）" : " (live only on v1.06; update to v1.07.00 to persist)");
+                detail = (zh ? "帧同步已关闭（自由异步 · 类 V3 冲劲）" : "Frame Sync OFF (Free Async · V3 feel)") + tail;
             }
             return ok;
         }
@@ -765,9 +842,14 @@ namespace ViperConfig4
                 if (sensDiff)
                 {
                     bool ok = true;
-                    // 若目标为锁相态而当前为异步态，先自动软重训 40 拍锁相
+                    // 若目标为锁相态而当前为异步态，先清除 Flash 里的 frameSyncOff 再自动软重训 40 拍锁相
                     if (ts.Reg24_40 == 0x41 && ts.Reg24_46 == 0x80 && (cs.Reg24_40 != 0x41 || cs.Reg24_46 != 0x80))
                     {
+                        if (cs.PersistSupported && cs.PersistFrameSyncOff)
+                        {
+                            WritePersistentSensor(cs.DisableRest, cs.AngleSnapping == 1, cs.CpiDownshift,
+                                (byte)cs.DeadzoneRaw, cs.Reg12_4D, cs.Reg24_54, false, false);
+                        }
                         bool dummyRet; string dummyNote;
                         ok &= EnsureClean8KLock(out dummyRet, out dummyNote);
                     }
@@ -776,19 +858,14 @@ namespace ViperConfig4
                         if (!ts.PersistActive)
                         {
                             ok &= ClearPersistentSensor();
-                            ok &= SpiModifyBits(0, 0x40, 0x80, ts.DisableRest ? (byte)0x80 : (byte)0x00);
-                            ok &= SpiWriteVerified(0, 0x56, ts.AngleSnapping == 1 ? (byte)0x0D : (byte)0x00);
-                            ok &= SpiModifyBits(5, 0x44, 0x40, ts.CpiDownshift ? (byte)0x40 : (byte)0x00);
-                            ok &= SpiModifyBits(6, 0x6B, 0x3F, (byte)ts.DeadzoneRaw);
-                            ok &= WriteLandingSmoothing(ts.Reg12_4D, ts.Reg24_54);
                         }
                         else
                         {
                             ok &= WritePersistentSensor(ts.DisableRest, ts.AngleSnapping == 1, ts.CpiDownshift,
-                                (byte)ts.DeadzoneRaw, ts.Reg12_4D, ts.Reg24_54);
+                                (byte)ts.DeadzoneRaw, ts.Reg12_4D, ts.Reg24_54, ts.Is16KActive, !ts.FrameSyncEnabled);
                         }
                     }
-                    else
+                    if (!cs.PersistSupported || !ts.PersistActive)
                     {
                         ok &= SpiModifyBits(0, 0x40, 0x80, ts.DisableRest ? (byte)0x80 : (byte)0x00);
                         ok &= SpiWriteVerified(0, 0x56, ts.AngleSnapping == 1 ? (byte)0x0D : (byte)0x00);
