@@ -413,8 +413,8 @@ namespace ViperConfig4
         bool _hasNewFirmware = false;
 
         // Page 0: 性能与基础
-        readonly int[] _rateVals = new[] { 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
-        readonly Button[] _rateBtns = new Button[8];
+        readonly int[] _rateVals = new[] { 125, 250, 500, 1000, 2000, 4000, 8000 };
+        readonly Button[] _rateBtns = new Button[7];
         int _selectedRate = 8000;
         CheckBox _chkSplitXY;
         readonly RadioButton[] _dpiRadios = new RadioButton[5];
@@ -1140,21 +1140,20 @@ namespace ViperConfig4
             _lblFpsCompare = new Label { Location = new Point(CARD_W - 336, 13), Size = new Size(320, 20), ForeColor = Color.FromArgb(56, 189, 248), Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight, Text = "" };
             cRate.Controls.Add(_lblFpsCompare);
 
-            // 第 1 行：USB 轮询率
+            // 第 1 行：USB 轮询率（7 档纯粹原生 USB 回报率：125 Hz – 8K Hz）
             cRate.Controls.Add(new Label { Text = L("USB 回报率", "USB Polling"), Location = new Point(16, 46), Size = new Size(86, 20), ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Bold) });
-            int rLeft = 104, rGap = 6, rOcW = 94;
-            int rNormW = (CARD_W - rLeft - 16 - rOcW - rGap * 7) / 7;
+            int rLeft = 104, rGap = 6;
+            int rNormW = (CARD_W - rLeft - 16 - rGap * 6) / 7;
             for (int i = 0; i < _rateVals.Length; i++)
             {
                 int hz = _rateVals[i];
-                bool isOc = (hz == 16000);
                 var b = new Button
                 {
-                    Text = isOc ? L("超频 16K", "OC 16K") : (hz >= 1000 ? (hz / 1000) + "K Hz" : hz + " Hz"),
+                    Text = (hz >= 1000 ? (hz / 1000) + "K Hz" : hz + " Hz"),
                     Location = new Point(rLeft + i * (rNormW + rGap), 39),
-                    Size = new Size(isOc ? rOcW : rNormW, 32),
+                    Size = new Size(rNormW, 32),
                     FlatStyle = FlatStyle.Flat,
-                    Font = new Font(isOc ? "Microsoft YaHei UI" : "Segoe UI", 8.8f, FontStyle.Bold),
+                    Font = new Font("Segoe UI", 8.9f, FontStyle.Bold),
                     Cursor = Cursors.Hand
                 };
                 b.Click += (s, e) => { _selectedRate = hz; HighlightRateButtons(); };
@@ -2128,9 +2127,7 @@ namespace ViperConfig4
             _loadingUi = true;
             try
             {
-                bool is16kOc = (_snap.PollingRateHz == 8000 && _snap.HookActive && _snap.Sensor.Valid &&
-                                _snap.Sensor.Reg24_41 == 0x10 && _snap.Sensor.Reg24_40 == 0x41 && _snap.Sensor.Reg24_46 == 0x80);
-                _selectedRate = is16kOc ? 16000 : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
+                _selectedRate = (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
                 HighlightRateButtons();
 
                 _stageCount = Math.Max(1, Math.Min(5, _snap.Stages.Count));
@@ -2331,41 +2328,10 @@ namespace ViperConfig4
 
             if (_currentTab == 0)
             {
-                if (_selectedRate == 16000)
+                if (_selectedRate != _snap.PollingRateHz)
                 {
-                    if (!_snap.HookActive)
-                    {
-                        allOk = false;
-                        log.Add(L("超频16K:需刷入Livehook固件", "OC16K:Livehook required"));
-                    }
-                    else
-                    {
-                        bool rok = (_snap.PollingRateHz == 8000) || _transport.SetPollingRate(8000);
-                        string ocDetail;
-                        bool ocOk = rok && _transport.ApplyQuickPreset(2, _snap.Sensor.PersistSupported, out ocDetail);
-                        allOk &= ocOk;
-                        log.Add(L("超频16K(8K+传感器16K锁相):", "OC16K(8K+Sensor16K):") + (ocOk ? "OK" : "FAIL"));
-                    }
-                }
-                else
-                {
-                    if (_selectedRate != _snap.PollingRateHz)
-                    {
-                        bool ok = _transport.SetPollingRate(_selectedRate);
-                        allOk &= ok; log.Add(L("轮询率:", "Polling:") + (ok ? "OK" : "FAIL"));
-                    }
-                    // 若之前处于传感器 16K 锁相超频，切回普通 8K 时无损退回 b24:41=0x11 并清除 16K 持久化位
-                    if (_selectedRate == 8000 && _snap.HookActive && _snap.Sensor.Valid && _snap.Sensor.Reg24_41 == 0x10)
-                    {
-                        if (_snap.Sensor.PersistSupported && _snap.Sensor.PersistOc16K)
-                        {
-                            var st = _snap.Sensor;
-                            _transport.WritePersistentSensor(st.DisableRest, st.AngleSnapping == 1, st.CpiDownshift,
-                                (byte)st.DeadzoneRaw, st.Reg12_4D, st.Reg24_54, false, !st.FrameSyncEnabled);
-                        }
-                        bool unOc = _transport.SpiWriteVerified(24, 0x41, 0x11);
-                        allOk &= unOc; log.Add(L("退回标准8K锁相:", "8K Lock:") + (unOc ? "OK" : "FAIL"));
-                    }
+                    bool ok = _transport.SetPollingRate(_selectedRate);
+                    allOk &= ok; log.Add(L("轮询率:", "Polling:") + (ok ? "OK" : "FAIL"));
                 }
                 var stages = new List<DpiStage>();
                 int act = 1;
