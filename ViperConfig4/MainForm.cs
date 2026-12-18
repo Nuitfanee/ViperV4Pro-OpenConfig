@@ -1808,7 +1808,6 @@ namespace ViperConfig4
 
         void SwitchTab(int idx)
         {
-            if (idx == 2) idx = 0;
             _currentTab = idx;
             for (int i = 0; i < 5; i++)
             {
@@ -1818,7 +1817,7 @@ namespace ViperConfig4
                 _navBtns[i].ForeColor = active ? C_ACCENT : C_MUTED;
                 _navBtns[i].Font = new Font("Microsoft YaHei UI", 9.4f, active ? FontStyle.Bold : FontStyle.Regular);
             }
-            _btnApply.Visible = (idx <= 2);
+            _btnApply.Visible = (idx <= 1);
             if (idx == 4 && _manifest == null) CheckFirmwareUpdates(true);
         }
 
