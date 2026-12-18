@@ -91,6 +91,13 @@ powershell -ExecutionPolicy Bypass -File .\tools\build_tools.ps1
 
 ---
 
+## Changelog & Community
+
+- **Full Changelog**: see [CHANGELOG.md](CHANGELOG.md)
+- **QQ Group**: **`572340722`** — All future changelogs and updates will be synced here. Feel free to join for discussions, tuning feedback, and questions!
+
+---
+
 ## ♡ Support & Sponsor (Prebuilt Package)
 
 The source code is freely available above for anyone willing to compile it locally. If you prefer to skip compiling and receive the author's prebuilt offline tool package (`ViperConfig4.exe`, `PatchBuilderV6.exe`, `ViperV4Lab.exe`, `v4hook.exe` — **no proprietary Razer firmware included**), you can obtain it via voluntary sponsorship on Xianyu (Goofish):

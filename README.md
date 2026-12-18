@@ -97,6 +97,13 @@ powershell -ExecutionPolicy Bypass -File .\tools\build_tools.ps1
 
 ---
 
+## 💬 更新日志与交流反馈
+
+- **完整更新日志**：见 [CHANGELOG.md](CHANGELOG.md)
+- **官方 QQ 交流群**：**`572340722`** — 以后所有的更新日志与新版本动态都会同步在群内，欢迎感兴趣的朋友加入讨论、交流手感心得并提供 feedback！
+
+---
+
 ## ♡ 赞助与支持（获取打包版）
 
 本项目源码免费公开，具备动手能力的用户可直接按上方步骤自行编译使用。如果你不想折腾编译环境、希望一键下载作者提前打包好的现成离线工具（`ViperConfig4.exe`、`PatchBuilderV6.exe`、`ViperV4Lab.exe`、`v4hook.exe` 等，**不含任何雷蛇原厂版权固件**），欢迎通过作者本人闲鱼自愿赞助支持一杯咖啡：
