@@ -139,7 +139,7 @@ namespace ViperConfig4
             if (Reg24_41 == 0x10 && Reg24_46 == 0x80 && Reg24_40 == 0x41) return 2; // ③ 16K 无损锁相 · 极脆版
             if (Reg24_41 == 0x11 && Reg24_46 == 0x80 && Reg24_40 == 0x41)
             {
-                if (Reg12_4D == 0x02 && Reg24_54 == 0x02 && DeadzoneRaw == 0x00 && !CpiDownshift) return 1; // ② 8K 极脆版
+                if (Reg12_4D == 0x02 && Reg24_54 == 0x02 && DeadzoneRaw == 0x20 && !CpiDownshift) return 1; // ② 8K V3P 手感
                 if (Reg12_4D == 0x02 && Reg24_54 == 0x20 && DeadzoneRaw == 0x28 && CpiDownshift) return 0;  // ① 原厂 8K
             }
             return -1;
@@ -736,19 +736,19 @@ namespace ViperConfig4
             }
             else if (presetIdx == 1)
             {
-                // ② 8K Frame Sync · 极脆版（02/02，写入板载掉电持久）
+                // ② 8K V3P 手感（死区 0x20=32，平滑 02/02，写入板载掉电持久）
                 ok &= SpiWriteVerified(24, 0x41, 0x11);
                 if (persistSupported)
-                    ok &= WritePersistentSensor(true, false, false, 0x00, 0x02, 0x02);
+                    ok &= WritePersistentSensor(true, false, false, 0x20, 0x02, 0x02);
                 else
                 {
                     ok &= SpiModifyBits(0, 0x40, 0x80, 0x80);
                     ok &= SpiWriteVerified(0, 0x56, 0x00);
                     ok &= SpiModifyBits(5, 0x44, 0x40, 0x00);
-                    ok &= SpiModifyBits(6, 0x6B, 0x3F, 0x00);
+                    ok &= SpiModifyBits(6, 0x6B, 0x3F, 0x20);
                     ok &= WriteLandingSmoothing(0x02, 0x02);
                 }
-                detail = (retrained ? retrainNote + "，" : "") + "已切至 ② 8K 极脆跟手（已存入板载，断电换电脑不丢失）";
+                detail = (retrained ? retrainNote + "，" : "") + "已切至 ② 8K V3P 手感（死区 32 · 平滑 2 · 已存入板载）";
             }
             else if (presetIdx == 2)
             {

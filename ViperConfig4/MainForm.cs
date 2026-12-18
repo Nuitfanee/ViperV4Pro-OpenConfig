@@ -1201,14 +1201,14 @@ namespace ViperConfig4
             cRate.Controls.Add(new Label { Text = L("v1.07.00+ 全部 4 档断电重启自动记住 · 支持 Ctrl+Z 撤销", "v1.07.00+ persists all 4 modes · Ctrl+Z Undo"), Location = new Point(82, 145), AutoSize = true, ForeColor = Color.FromArgb(118, 134, 152), Font = new Font("Microsoft YaHei UI", 7.6f) });
             string[] pTitles = {
                 L("① 原厂默认", "① Stock 8K"),
-                L("② 8K 极脆跟手", "② 8K Crisp"),
+                L("② 8K V3P 手感", "② 8K V3P Feel"),
                 L("③ 16K 高频跟手", "③ 16K Sync"),
                 L("④ 自由高响应", "④ Free Async")
             };
             string[] pBadges = { L("默认", "Stock"), L("推荐", "Best"), L("进阶", "Pro"), L("类 V3P", "V3P Feel") };
             string[] pSubs   = {
                 L("官方出厂手感，较稳偏柔\n适合日常使用或做基准对比", "Factory default smooth feel\nStable baseline comparison"),
-                L("保留帧同步，去除粘滞感\n起手干脆稳准 · 竞技首选", "8K Frame Sync, zero lag feel\nSnappy · Competitive pick"),
+                L("V3P 默认死区 (32) + 等效平滑 (2)\n保留 8K 帧同步 · 干脆跟手", "V3P deadzone (32) + smooth (2)\n8K Frame Sync · Snappy"),
                 L("高频帧同步，微调更敏锐\n适合高刷屏长跟枪与快定位", "High-freq sync, sharp micro-aim\nGreat for high-Hz tracking"),
                 L("关闭帧同步，还原 V3P 冲劲\n急停甩枪更直接 · 随时切回", "Frame Sync OFF, raw V3P punch\nAuto-retrains on exit (00E6)")
             };
@@ -2553,7 +2553,7 @@ namespace ViperConfig4
             _presetBusy = true;
             Cursor = Cursors.WaitCursor;
             var beforeSnap = _snap.Clone();
-            string[] names = { "① 原厂默认", "② 8K 极脆跟手", "③ 16K 高频跟手", "④ 自由高响应" };
+            string[] names = { "① 原厂默认", "② 8K V3P 手感", "③ 16K 高频跟手", "④ 自由高响应" };
             SetStatus("正在切换至 " + names[presetIdx] + " ...", C_WARN);
             Application.DoEvents();
             try
