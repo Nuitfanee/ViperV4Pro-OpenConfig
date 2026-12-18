@@ -450,6 +450,9 @@ namespace ViperConfig4
         readonly QuickPresetCard[] _presetBtns = new QuickPresetCard[4];
         bool _presetBusy = false;
         ToggleSwitch _tglFrameSync, _tglOc16k;
+        readonly Button[] _fpsBtns = new Button[5];
+        Label _lblFpsCompare;
+        byte _selectedFpsMode = 0;
         SmoothSlider _sldDeadzone, _sldLanding;
         CheckBox _chkDisableRest, _chkAngleSnap, _chkDownshift;
         Button _btnRestoreSensor;
@@ -1364,8 +1367,33 @@ namespace ViperConfig4
             cSw.Controls.AddRange(new Control[] { _lblFsPersist, _tglFrameSync, _lbl16kPersist, _tglOc16k });
             p.Controls.Add(cSw);
 
+            // Card 3b: 传感器内部帧率 (FPS) 独立调节（与 USB 轮询率解耦 · v1.07.00+ 重启有效）
+            var cFps = new CardPanel { Location = new Point(0, 318), Size = new Size(CARD_W, 86), CardTitle = L("传感器内部帧率 (FPS) · 与 USB 轮询率独立调节", "Independent Sensor Internal FPS (Decoupled from Polling)"), CardSubtitle = L("例如：USB 设为 1000/2000 Hz 省电或兼容，传感器内部仍可拉到 8000 / 16000 FPS（v1.07.00+ 重启有效）", "e.g. Run 1000/2000 Hz USB while locking sensor at 8000/16000 FPS (v1.07.00+)") };
+            _lblFpsCompare = new Label { Location = new Point(CARD_W - 290, 14), Size = new Size(274, 20), ForeColor = Color.FromArgb(56, 189, 248), Font = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight, Text = "" };
+            string[] fpsTitles = {
+                L("自动跟随（原厂）", "Auto (Stock)"),
+                L("2000 FPS (500µs)", "2000 FPS"),
+                L("4000 FPS (250µs)", "4000 FPS"),
+                L("8000 FPS (125µs)", "8000 FPS"),
+                L("16000 FPS (62.5µs)", "16000 FPS")
+            };
+            int fbW = (CARD_W - 32 - 32) / 5;
+            for (int i = 0; i < 5; i++)
+            {
+                byte fm = (byte)i;
+                var b = MakeMiniBtn(fpsTitles[i], new Point(16 + i * (fbW + 8), 44), fbW);
+                b.Height = 30;
+                b.Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Bold);
+                b.Enabled = false;
+                b.Click += (s, e) => OnSensorFpsClick(fm);
+                _fpsBtns[i] = b;
+                cFps.Controls.Add(b);
+            }
+            cFps.Controls.Add(_lblFpsCompare);
+            p.Controls.Add(cFps);
+
             // Card 4: 死区与落地平滑顺滑滑轨 + 通俗开关（点底部「应用」存入板载）
-            var cAdv = new CardPanel { Location = new Point(0, 318), Size = new Size(CARD_W, 256), CardTitle = L("手感精细调校（板载掉电持久化）", "Fine Feel Tuning (Onboard Flash Persistent)"), CardSubtitle = L("拖动滑轨可实时查看手感提示，修改后点击右下角「应用」存入鼠标板载", "Drag sliders for live feel hints — click Apply to save to mouse Flash") };
+            var cAdv = new CardPanel { Location = new Point(0, 414), Size = new Size(CARD_W, 256), CardTitle = L("手感精细调校（板载掉电持久化）", "Fine Feel Tuning (Onboard Flash Persistent)"), CardSubtitle = L("拖动滑轨可实时查看手感提示，修改后点击右下角「应用」存入鼠标板载", "Drag sliders for live feel hints — click Apply to save to mouse Flash") };
             _lblHookNotice = new Label { Location = new Point(16, 42), Size = new Size(590, 18), ForeColor = C_WARN, UseMnemonic = false, Font = new Font("Microsoft YaHei UI", 8.3f), Text = "" };
             _btnRestoreSensor = MakeMiniBtn(L("一键恢复 V4 原厂基线", "Restore Stock Baseline"), new Point(CARD_W - 204, 38), 188);
             _btnRestoreSensor.BackColor = Color.FromArgb(46, 36, 26);
@@ -1421,7 +1449,7 @@ namespace ViperConfig4
             p.Controls.Add(cAdv);
 
             // Card 5: 专家寄存器调试条（默认完全隐藏，点右上「高级 / 寄存器」展开）
-            _cardDbg = new CardPanel { Location = new Point(0, 584), Size = new Size(CARD_W, 76), Visible = false, CardTitle = L("寄存器调试器 (SPI Bank/Reg · 仅开发者)", "SPI Register Debugger (Developers Only)"), CardSubtitle = L("普通玩家无需操作 · 默认只读保护，避免误写未知寄存器", "Not needed for daily use · Read-only by default") };
+            _cardDbg = new CardPanel { Location = new Point(0, 680), Size = new Size(CARD_W, 76), Visible = false, CardTitle = L("寄存器调试器 (SPI Bank/Reg · 仅开发者)", "SPI Register Debugger (Developers Only)"), CardSubtitle = L("普通玩家无需操作 · 默认只读保护，避免误写未知寄存器", "Not needed for daily use · Read-only by default") };
             _cardDbg.Controls.Add(new Label { Text = "Bank:", Location = new Point(16, 44), AutoSize = true, ForeColor = C_MUTED });
             _numDbgBank = MakeNum(0, 31, 0, 1, new Point(62, 40), 60);
             _cardDbg.Controls.Add(new Label { Text = "Reg(Hex):", Location = new Point(136, 44), AutoSize = true, ForeColor = C_MUTED });
@@ -2211,11 +2239,18 @@ namespace ViperConfig4
                     int lv = RegsToLandingSlider(t.Reg12_4D, t.Reg24_54);
                     _sldLanding.SetValueImmediate(lv);
                     _lblLandVal.Text = DescribeLanding(lv, _zh);
+
+                    _selectedFpsMode = (isV7 && t.PersistActive) ? t.PersistFpsOverride : (byte)0;
+                    HighlightFpsButtons(hookOn && isV7);
+                    int actFps = t.ActualSensorFps();
+                    _lblFpsCompare.Text = string.Format(L("USB {0} Hz  |  传感器实测 {1} FPS", "USB {0} Hz  |  Sensor {1} FPS"), _snap.PollingRateHz, actFps);
                 }
                 else
                 {
                     _tglOc16k.Enabled = false;
                     _lblFsPersist.Text = _lbl16kPersist.Text = "";
+                    HighlightFpsButtons(false);
+                    _lblFpsCompare.Text = "";
                 }
 
                 _lvButtons.Items.Clear();
@@ -2378,8 +2413,8 @@ namespace ViperConfig4
 
                 if (_snap.Sensor.PersistSupported)
                 {
-                    // 保留当前的 16K 与帧同步开关状态一起写入板载 Flash（断电不丢失）
-                    bool ok = _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, !fsOn);
+                    // 保留当前的 16K、帧同步与独立传感器 FPS 状态一起写入板载 Flash（断电不丢失）
+                    bool ok = _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, !fsOn, _snap.Sensor.PersistFpsOverride);
                     allOk &= ok;
                     log.Add(ok ? "板载Flash持久化+传感器生效:OK" : "持久化写入:FAIL");
                 }
@@ -2398,6 +2433,50 @@ namespace ViperConfig4
             ReadSnapshotAndBind();
             if (allOk) PushHistory(string.Join(" ", log), beforeSnap, _snap.Clone());
             SetStatus((allOk ? "✓ 已应用并读回校验（可 Ctrl+Z 撤销）：" : "⚠ 部分项目未通过：") + string.Join("  ", log), allOk ? C_ACCENT : C_WARN);
+        }
+
+        void HighlightFpsButtons(bool enabled)
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                if (_fpsBtns[i] == null) continue;
+                bool active = enabled && (_selectedFpsMode == i);
+                _fpsBtns[i].Enabled = enabled;
+                _fpsBtns[i].BackColor = active ? (i == 4 ? Color.FromArgb(20, 56, 76) : Color.FromArgb(24, 58, 22)) : Color.FromArgb(30, 36, 33);
+                _fpsBtns[i].ForeColor = active ? (i == 4 ? Color.FromArgb(56, 189, 248) : C_ACCENT) : (enabled ? C_TEXT : Color.FromArgb(95, 104, 100));
+            }
+        }
+
+        void OnSensorFpsClick(byte fpsMode)
+        {
+            if (_presetBusy) return;
+            if (_previewMode)
+            {
+                _selectedFpsMode = fpsMode;
+                HighlightFpsButtons(true);
+                int[] map = { 8000, 2000, 4000, 8000, 16000 };
+                _lblFpsCompare.Text = string.Format(L("USB {0} Hz  |  传感器预览 {1} FPS", "USB {0} Hz  |  Sensor {1} FPS"), _snap.PollingRateHz, map[fpsMode]);
+                return;
+            }
+            if (!_snap.Connected || !_snap.HookActive) return;
+            _presetBusy = true;
+            Cursor = Cursors.WaitCursor;
+            var beforeSnap = _snap.Clone();
+            SetStatus(L("正在写入独立传感器内部 FPS 并重新校准模式...", "Applying independent sensor FPS..."), C_WARN);
+            Application.DoEvents();
+            try
+            {
+                string detail;
+                bool ok = _transport.ApplySensorFpsOverride(_snap, fpsMode, _zh, out detail);
+                ReadSnapshotAndBind();
+                if (ok) PushHistory("传感器 FPS", beforeSnap, _snap.Clone());
+                SetStatus((ok ? "✓ " : "⚠ ") + detail, ok ? C_ACCENT : C_ERR);
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+                _presetBusy = false;
+            }
         }
 
         void OnFrameSyncOr16KToggled()

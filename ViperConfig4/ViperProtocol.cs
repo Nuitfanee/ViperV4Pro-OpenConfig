@@ -76,6 +76,7 @@ namespace ViperConfig4
         public byte PersistDeadzone;
         public byte PersistLandA;
         public byte PersistLandB;
+        public byte PersistFpsOverride; // v1.07.00+: 0=自动跟随, 1=2000, 2=4000, 3=8000, 4=16000 FPS
 
         public SensorTelemetry Clone()
         {
@@ -90,6 +91,16 @@ namespace ViperConfig4
         public bool Is16KActive { get { return Reg24_41 == 0x10 && Reg24_46 == 0x80 && Reg24_40 == 0x41; } }
         public bool PersistOc16K { get { return PersistActive && (PersistFlags & 0x08) != 0; } }
         public bool PersistFrameSyncOff { get { return PersistActive && (PersistFlags & 0x10) != 0; } }
+
+        public int ActualSensorFps()
+        {
+            if (!Valid) return 0;
+            if (Is16KActive) return 16000;
+            if (Reg24_41 == 0x11 && Reg6_57 == 0x64) return 8000;
+            if (Reg24_41 == 0x12 && Reg6_57 == 0x32) return 4000;
+            if (Reg24_41 == 0x13 || Reg24_41 == 0x14) return 2000;
+            return Reg6_57 == 0x64 ? 8000 : (Reg6_57 == 0x32 ? 4000 : 2000);
+        }
 
         public string ModeSummary(bool zh)
         {
@@ -516,14 +527,21 @@ namespace ViperConfig4
 
         public bool ReadPersistentSensor(out bool active, out byte flags, out byte deadzone, out byte landA, out byte landB)
         {
-            active = false; flags = 0; deadzone = 0; landA = 0; landB = 0;
+            byte dummyFps;
+            return ReadPersistentSensor(out active, out flags, out deadzone, out landA, out landB, out dummyFps);
+        }
+
+        public bool ReadPersistentSensor(out bool active, out byte flags, out byte deadzone, out byte landA, out byte landB, out byte fpsOverride)
+        {
+            active = false; flags = 0; deadzone = 0; landA = 0; landB = 0; fpsOverride = 0;
             byte[] o; int st;
-            if (!Exchange(MOUSE_TX, 11, 0x86, new byte[] { 4, 0, 0, 0, 0, 0 }, 6, out o, out st)) return false;
+            if (!Exchange(MOUSE_TX, 11, 0x86, new byte[] { 4, 0, 0, 0, 0, 0, 0 }, 7, out o, out st)) return false;
             active = (o[1] == 0xA5);
             flags = o[2];
             deadzone = o[3];
             landA = o[4];
             landB = o[5];
+            fpsOverride = (o.Length > 6 && o[6] <= 4) ? o[6] : (byte)0;
             return true;
         }
 
@@ -544,16 +562,65 @@ namespace ViperConfig4
 
         public bool WritePersistentSensor(bool disableRest, bool angleSnap, bool downshift, byte deadzone, byte landA, byte landB, bool oc16k, bool frameSyncOff)
         {
+            return WritePersistentSensor(disableRest, angleSnap, downshift, deadzone, landA, landB, oc16k, frameSyncOff, 0);
+        }
+
+        public bool WritePersistentSensor(bool disableRest, bool angleSnap, bool downshift, byte deadzone, byte landA, byte landB, bool oc16k, bool frameSyncOff, byte fpsOverride)
+        {
             // 帧同步关闭（自由异步）与 16K 锁相互斥
             if (frameSyncOff) oc16k = false;
+            if (fpsOverride > 4) fpsOverride = 0;
             byte flags = (byte)((disableRest ? 1 : 0) | (angleSnap ? 2 : 0) | (downshift ? 4 : 0) | (oc16k ? 8 : 0) | (frameSyncOff ? 16 : 0));
             byte[] o; int st;
-            if (!Exchange(MOUSE_TX, 11, 0x86, new byte[] { 3, flags, (byte)(deadzone & 0x3F), landA, landB }, 5, out o, out st))
+            if (!Exchange(MOUSE_TX, 11, 0x86, new byte[] { 3, flags, (byte)(deadzone & 0x3F), landA, landB, fpsOverride }, 6, out o, out st))
                 return false;
             Thread.Sleep(60);
-            bool act; byte rf, rdz, rla, rlb;
-            return ReadPersistentSensor(out act, out rf, out rdz, out rla, out rlb) &&
+            bool act; byte rf, rdz, rla, rlb, rfps;
+            return ReadPersistentSensor(out act, out rf, out rdz, out rla, out rlb, out rfps) &&
                    act && rf == flags && rdz == (byte)(deadzone & 0x3F) && rla == landA && rlb == landB;
+        }
+
+        // 独立设置传感器内部帧率 (v1.07.00+): 0=自动跟随, 1=2000, 2=4000, 3=8000, 4=16000 FPS
+        public bool ApplySensorFpsOverride(DeviceSnapshot snap, byte fpsMode, bool zh, out string detail)
+        {
+            detail = "";
+            if (fpsMode > 4) fpsMode = 0;
+            var cur = snap.Sensor;
+            if (!IsPersistV7(snap.FirmwareVersion))
+            {
+                detail = zh ? "需要刷入 v1.07.00+ 固件才支持独立调节传感器内部 FPS" : "v1.07.00+ firmware required for independent sensor FPS";
+                return false;
+            }
+            bool disRest = cur.Valid ? cur.DisableRest : true;
+            bool angSnap = cur.Valid && cur.AngleSnapping == 1;
+            bool downsh  = cur.Valid && cur.CpiDownshift;
+            byte dz      = cur.Valid ? (byte)cur.DeadzoneRaw : (byte)0x00;
+            byte landA   = cur.Valid ? cur.Reg12_4D : (byte)0x02;
+            byte landB   = cur.Valid ? cur.Reg24_54 : (byte)0x02;
+            bool oc16k   = (fpsMode == 4) || (fpsMode == 0 && cur.Is16KActive);
+            bool fsOff   = (fpsMode == 4) ? false : !cur.FrameSyncEnabled;
+
+            bool ok = WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, oc16k, fsOff, fpsMode);
+            if (!ok)
+            {
+                detail = zh ? "写入板载 Flash 失败" : "Failed to write Flash";
+                return false;
+            }
+
+            // 通过切一次邻近轮询率再切回，触发 MCU 重新执行 Mode 分发（不重入互斥锁，安全零死锁）
+            int curHz = snap.PollingRateHz > 0 ? snap.PollingRateHz : 1000;
+            int tmpHz = (curHz == 8000) ? 4000 : ((curHz == 4000) ? 2000 : ((curHz == 2000) ? 1000 : 2000));
+            SetPollingRate(tmpHz);
+            Thread.Sleep(180);
+            ok &= SetPollingRate(curHz);
+            Thread.Sleep(240);
+
+            string[] labels = zh
+                ? new[] { "自动跟随轮询率", "2000 FPS", "4000 FPS", "8000 FPS", "16000 FPS" }
+                : new[] { "Auto (Follow Polling)", "2000 FPS", "4000 FPS", "8000 FPS", "16000 FPS" };
+            detail = string.Format(zh ? "传感器内部帧率已设为 {0}（USB 保持 {1} Hz · 重启有效）" : "Sensor FPS set to {0} (USB kept at {1} Hz · Reboot persistent)",
+                labels[fpsMode], curHz);
+            return ok;
         }
 
         public bool ClearPersistentSensor()
@@ -736,7 +803,7 @@ namespace ViperConfig4
             {
                 // 先把 frameSyncOff 清零落盘，再软重训 40 拍锁相
                 if (cur.PersistSupported)
-                    ok &= WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, oc16k, false);
+                    ok &= WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, oc16k, false, cur.PersistFpsOverride);
                 bool retrained; string note;
                 if (!EnsureClean8KLock(out retrained, out note))
                 {
@@ -754,7 +821,7 @@ namespace ViperConfig4
             else
             {
                 if (cur.PersistSupported)
-                    ok &= WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, false, true);
+                    ok &= WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, false, true, cur.PersistFpsOverride);
                 ok &= SpiWriteVerified(24, 0x40, 0x00);
                 ok &= SpiWriteVerified(24, 0x41, 0x11);
                 ok &= SpiWriteVerified(24, 0x46, 0x00);
@@ -1058,8 +1125,8 @@ namespace ViperConfig4
                 ok &= SpiRead(24, 0x54, out t.Reg24_54);
                 t.Valid = ok;
                 // 探测 v1.06.00+ 板载 Flash 持久化能力 (op=4)
-                bool pAct; byte pf, pdz, pla, plb;
-                if (ReadPersistentSensor(out pAct, out pf, out pdz, out pla, out plb))
+                bool pAct; byte pf, pdz, pla, plb, pfps;
+                if (ReadPersistentSensor(out pAct, out pf, out pdz, out pla, out plb, out pfps))
                 {
                     t.PersistSupported = true;
                     t.PersistActive = pAct;
@@ -1067,6 +1134,7 @@ namespace ViperConfig4
                     t.PersistDeadzone = pdz;
                     t.PersistLandA = pla;
                     t.PersistLandB = plb;
+                    t.PersistFpsOverride = pfps;
                 }
             }
             return snap;

@@ -43,6 +43,24 @@ class PatchBuilderV7
         0x0807A080, 0x0807A31E, 0x0807A5C4, 0x0807A868, 0x0807AB0C
     };
 
+    // 5 个纯无参传感器模式函数入口（仅控制传感器内部 FPS，与 USB 轮询率解耦）
+    const uint ADDR_MODE_A_8K = 0x08079DE8;
+    const uint ADDR_MODE_B_4K = 0x0807A09C;
+    const uint ADDR_MODE_C_2K = 0x0807A340;
+    const uint ADDR_MODE_D_1K = 0x0807A5E4;
+    const uint ADDR_MODE_E_LP = 0x0807A888;
+    static readonly uint[] MODE_ENTRIES = new uint[] {
+        ADDR_MODE_A_8K, ADDR_MODE_B_4K, ADDR_MODE_C_2K, ADDR_MODE_D_1K, ADDR_MODE_E_LP
+    };
+    // (调用点运行时地址, 原目标模式索引 0..4)
+    static readonly uint[,] MODE_CALL_SITES = new uint[,] {
+        { 0x08052AA0, 0 }, { 0x08052B00, 0 },
+        { 0x08052B38, 1 },
+        { 0x08052B4E, 2 },
+        { 0x08052B7C, 3 }, { 0x08052BA8, 3 },
+        { 0x08052B68, 4 }, { 0x08052B96, 4 },
+    };
+
     const uint ADDR_SENSOR_WRITE = 0x08079AE0;
     const uint ADDR_SENSOR_WAKE  = 0x08079B5C;
     const uint ADDR_SENSOR_SLEEP = 0x08079C3C;
@@ -101,7 +119,8 @@ class PatchBuilderV7
                 VerifyStockSuit2(suit2);
 
                 uint applyAndSleepRt;
-                byte[] payload = AssemblePayload(PAYLOAD_RT_ADDR, out applyAndSleepRt);
+                uint[] modeDispatchRts;
+                byte[] payload = AssemblePayload(PAYLOAD_RT_ADDR, out applyAndSleepRt, out modeDispatchRts);
                 Console.WriteLine("Assembled v1.07.00 payload: {0} bytes (0x{0:X}), mode_hook_and_sleep @ 0x{1:X8}", payload.Length, applyAndSleepRt);
                 if ((payload.Length & 3) != 0) throw new Exception("Payload must be 4-byte aligned");
 
@@ -125,6 +144,20 @@ class PatchBuilderV7
                     if (!isBl || origTgt != ADDR_SENSOR_SLEEP)
                         throw new Exception(string.Format("Expected bl sensor_sleep at 0x{0:X8}, got 0x{1:X8}", callRt, origTgt));
                     byte[] newBl = EncodeBL(callRt, applyAndSleepRt);
+                    Array.Copy(newBl, 0, suit2, off, 4);
+                }
+
+                // 3b. 挂钩 8 处 Mode A..E 调用点，支持传感器内部 FPS 与 USB 轮询率独立解耦（断电持久）
+                for (int ci = 0; ci < MODE_CALL_SITES.GetLength(0); ci++)
+                {
+                    uint callRt = MODE_CALL_SITES[ci, 0];
+                    int mIdx = (int)MODE_CALL_SITES[ci, 1];
+                    int off = (int)(callRt - FLASH_BASE);
+                    bool isBl;
+                    uint origTgt = DecodeBranch32(callRt, BitConverter.ToUInt16(suit2, off), BitConverter.ToUInt16(suit2, off + 2), out isBl);
+                    if (!isBl || origTgt != MODE_ENTRIES[mIdx])
+                        throw new Exception(string.Format("Expected bl Mode[{0}] (0x{1:X8}) at 0x{2:X8}, got 0x{3:X8}", mIdx, MODE_ENTRIES[mIdx], callRt, origTgt));
+                    byte[] newBl = EncodeBL(callRt, modeDispatchRts[mIdx]);
                     Array.Copy(newBl, 0, suit2, off, 4);
                 }
 
@@ -152,7 +185,7 @@ class PatchBuilderV7
                 File.WriteAllBytes(patchedSuit2, suit2);
 
                 // 6. 静态反汇编全面验证
-                VerifyPatchedSuit2(suit2, payload.Length, applyAndSleepRt);
+                VerifyPatchedSuit2(suit2, payload.Length, applyAndSleepRt, modeDispatchRts);
 
                 // 7. 打包 1.07.00 更新器与 1.07.01 回滚包
                 BuildResources(stockRes, patchedSuit2, patchedRes, "1.07.00");
@@ -275,7 +308,7 @@ class PatchBuilderV7
         if (BitConverter.ToUInt16(s2, CMD86_TBH_OFF) != 0x001C) throw new Exception("Bad cmd 0x86 TBH");
     }
 
-    static byte[] AssemblePayload(uint baseAddr, out uint modeHookRtAddr)
+    static byte[] AssemblePayload(uint baseAddr, out uint modeHookRtAddr, out uint[] modeDispatchRts)
     {
         var code = new List<byte>();
         var labels = new Dictionary<string, int>();
@@ -382,6 +415,8 @@ class PatchBuilderV7
         emit16(0x70EB); // strb r3, [r5, #3]
         emit16(0x7B23); // ldrb r3, [r4, #12] (land_24_54)
         emit16(0x712B); // strb r3, [r5, #4]
+        emit16(0x7B63); // ldrb r3, [r4, #13] (fpsOverride: 0=Auto,1=2K,2=4K,3=8K,4=16K)
+        emit16(0x716B); // strb r3, [r5, #5]
         emit16(0x2002); // movs r0, #2 (Block_A102 -> 自动算 CRC16 并写板载 Flash!)
         emitBL(ADDR_FLASH_SAVE);
         emitBL(ADDR_SENSOR_WAKE);
@@ -406,6 +441,8 @@ class PatchBuilderV7
         emit16(0x7323); // strb r3, [r4, #12]
         emit16(0x792B); // ldrb r3, [r5, #4] (land_24_54)
         emit16(0x7363); // strb r3, [r4, #13]
+        emit16(0x796B); // ldrb r3, [r5, #5] (fpsOverride)
+        emit16(0x73A3); // strb r3, [r4, #14]
         emit16(0xBD70); // pop {r4, r5, r6, pc}
 
         // ============================================================
@@ -549,6 +586,50 @@ class PatchBuilderV7
         emit16(0xB001); // add sp, #4
         emit16(0xBDF0); // pop {r4, r5, r6, r7, pc}
 
+        // ============================================================
+        // 函数 4: 传感器内部 FPS 解耦分发（hook_mode_0..4，纯无参尾调用）
+        // Block_A102 +0x39 ([r5, #5]): 0=自动, 1=2K(ModeD), 2=4K(ModeB), 3=8K(ModeA), 4=16K(ModeA+bit3)
+        // ============================================================
+        for (int mi = 0; mi < 5; mi++)
+        {
+            label("hook_mode_" + mi);
+            emit16((ushort)(0x2000 | mi)); // movs r0, #mi (原目标模式索引 0..4)
+            br16("b", "dispatch_sensor_mode");
+        }
+        label("dispatch_sensor_mode");
+        br16("ldr_r3_pool", "pool_persist_slot");
+        emit16(0x781A); // ldrb r2, [r3, #0] (magic)
+        emit16(0x2AA5); // cmp r2, #0xA5
+        br16("bne", "dsp_go");
+        emit16(0x795A); // ldrb r2, [r3, #5] (fpsOverride)
+        emit16(0x2A01); // cmp r2, #1 -> 2K (ModeD = 3)
+        br16("bne", "dsp_c2");
+        emit16(0x2003); // movs r0, #3
+        br16("b", "dsp_go");
+        label("dsp_c2");
+        emit16(0x2A02); // cmp r2, #2 -> 4K (ModeB = 1)
+        br16("bne", "dsp_c3");
+        emit16(0x2001); // movs r0, #1
+        br16("b", "dsp_go");
+        label("dsp_c3");
+        emit16(0x2A03); // cmp r2, #3 -> 8K (ModeA = 0)
+        br16("beq", "dsp_8k");
+        emit16(0x2A04); // cmp r2, #4 -> 16K (ModeA = 0)
+        br16("bne", "dsp_go");
+        label("dsp_8k");
+        emit16(0x2000); // movs r0, #0
+
+        label("dsp_go");
+        emit16(0x2800); br16("bne", "dsp_t1"); emitBW(ADDR_MODE_A_8K);
+        label("dsp_t1");
+        emit16(0x2801); br16("bne", "dsp_t2"); emitBW(ADDR_MODE_B_4K);
+        label("dsp_t2");
+        emit16(0x2802); br16("bne", "dsp_t3"); emitBW(ADDR_MODE_C_2K);
+        label("dsp_t3");
+        emit16(0x2803); br16("bne", "dsp_t4"); emitBW(ADDR_MODE_D_1K);
+        label("dsp_t4");
+        emitBW(ADDR_MODE_E_LP);
+
         // Literal pool (4-byte aligned)
         if ((code.Count & 3) != 0) emit16(0xBF00);
         label("pool_handle_ptr");   code.AddRange(BitConverter.GetBytes(ADDR_HANDLE_PTR));
@@ -593,6 +674,8 @@ class PatchBuilderV7
         }
 
         modeHookRtAddr = baseAddr + (uint)labels["mode_hook_and_sleep"];
+        modeDispatchRts = new uint[5];
+        for (int mi = 0; mi < 5; mi++) modeDispatchRts[mi] = baseAddr + (uint)labels["hook_mode_" + mi];
         return code.ToArray();
     }
 
@@ -628,7 +711,7 @@ class PatchBuilderV7
         return (uint)((int)(pc + 4) + off);
     }
 
-    static void VerifyPatchedSuit2(byte[] s2, int payloadLen, uint modeHookRt)
+    static void VerifyPatchedSuit2(byte[] s2, int payloadLen, uint modeHookRt, uint[] modeDispatchRts)
     {
         Console.WriteLine("=== Static Verification of Suit2_v1.07.00_persist.bin ===");
         foreach (uint callRt in MODE_SLEEP_CALLS)
@@ -654,7 +737,9 @@ class PatchBuilderV7
                 uint tgt = DecodeBranch32(pc, hw1, hw2, out isBl);
                 bool known = tgt == ADDR_SENSOR_WAKE || tgt == ADDR_SENSOR_SLEEP ||
                              tgt == ADDR_SENSOR_WRITE || tgt == ADDR_SENSOR_READ ||
-                             tgt == ADDR_FLASH_SAVE || (tgt >= PAYLOAD_RT_ADDR && tgt < PAYLOAD_RT_ADDR + (uint)codeEnd);
+                             tgt == ADDR_FLASH_SAVE || tgt == ADDR_MODE_A_8K || tgt == ADDR_MODE_B_4K ||
+                             tgt == ADDR_MODE_C_2K || tgt == ADDR_MODE_D_1K || tgt == ADDR_MODE_E_LP ||
+                             (tgt >= PAYLOAD_RT_ADDR && tgt < PAYLOAD_RT_ADDR + (uint)codeEnd);
                 if (!known) throw new Exception(string.Format("Unknown branch target 0x{0:X8} at 0x{1:X8}", tgt, pc));
                 extCalls++;
                 i += 4;
