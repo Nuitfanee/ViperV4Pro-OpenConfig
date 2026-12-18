@@ -960,10 +960,12 @@ namespace ViperConfig4
             for (int i = 0; i < 5; i++)
             {
                 int idx = i;
+                int visualIdx = (i > 2) ? (i - 1) : i;
                 var b = new Button
                 {
-                    Location = new Point(10, 14 + i * 48),
+                    Location = new Point(10, 14 + visualIdx * 48),
                     Size = new Size(164, 40),
+                    Visible = (i != 2),
                     FlatStyle = FlatStyle.Flat,
                     TextAlign = ContentAlignment.MiddleLeft,
                     Padding = new Padding(12, 0, 0, 0),
@@ -978,7 +980,7 @@ namespace ViperConfig4
             }
             _btnSponsor = new Button
             {
-                Location = new Point(10, 272),
+                Location = new Point(10, 224),
                 Size = new Size(164, 36),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(40, 22, 34),
@@ -1115,7 +1117,7 @@ namespace ViperConfig4
 
             BuildPagePerformance(_pages[0]);
             BuildPageDynamic(_pages[1]);
-            BuildPageSensor(_pages[2]);
+            BuildPageSensor(_pages[0]);
             BuildPageLab(_pages[3]);
             BuildPageFirmware(_pages[4]);
             SwitchTab(0);
@@ -1125,14 +1127,23 @@ namespace ViperConfig4
 
         void BuildPagePerformance(Panel p)
         {
-            // Card 1: 轮询率（含 8K 原生 + 传感器内部 16K 锁相超频快捷档）
+            p.AutoScroll = true;
+
+            // Card 1: 频率与手感中枢（USB 轮询率 + 传感器内部 FPS + 4 档一键预设 紧挨三行，一页调完）
             var cRate = new CardPanel
             {
                 Location = new Point(0, 0),
-                Size = new Size(CARD_W, 102),
-                CardTitle = L("轮询率 (Polling Rate)", "Polling Rate"),
-                CardSubtitle = L("原生 8000Hz · 超频 16K = 8K 回报率 + 传感器内部 16K 锁相 (需 Livehook)", "Native 8000 Hz · OC 16K = 8K USB + Sensor 16K Sync (Livehook)")
+                Size = new Size(CARD_W, 240),
+                CardTitle = L("频率与手感中枢（轮询率 · 传感器 FPS · 4 档预设）", "Frequency & Feel Hub (Polling · Sensor FPS · Presets)"),
+                CardSubtitle = ""
             };
+            _lblFpsCompare = new Label { Location = new Point(CARD_W - 336, 13), Size = new Size(320, 20), ForeColor = Color.FromArgb(56, 189, 248), Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight, Text = "" };
+            cRate.Controls.Add(_lblFpsCompare);
+
+            // 第 1 行：USB 轮询率
+            cRate.Controls.Add(new Label { Text = L("USB 回报率", "USB Polling"), Location = new Point(16, 46), Size = new Size(86, 20), ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Bold) });
+            int rLeft = 104, rGap = 6, rOcW = 94;
+            int rNormW = (CARD_W - rLeft - 16 - rOcW - rGap * 7) / 7;
             for (int i = 0; i < _rateVals.Length; i++)
             {
                 int hz = _rateVals[i];
@@ -1140,24 +1151,98 @@ namespace ViperConfig4
                 var b = new Button
                 {
                     Text = isOc ? L("超频 16K", "OC 16K") : (hz >= 1000 ? (hz / 1000) + "K Hz" : hz + " Hz"),
-                    Location = new Point(16 + i * 100, 50),
-                    Size = new Size(isOc ? 120 : 92, 36),
+                    Location = new Point(rLeft + i * (rNormW + rGap), 39),
+                    Size = new Size(isOc ? rOcW : rNormW, 32),
                     FlatStyle = FlatStyle.Flat,
-                    Font = new Font(isOc ? "Microsoft YaHei UI" : "Segoe UI", 9.3f, FontStyle.Bold),
+                    Font = new Font(isOc ? "Microsoft YaHei UI" : "Segoe UI", 8.8f, FontStyle.Bold),
                     Cursor = Cursors.Hand
                 };
                 b.Click += (s, e) => { _selectedRate = hz; HighlightRateButtons(); };
                 _rateBtns[i] = b;
                 cRate.Controls.Add(b);
             }
+
+            // 第 2 行：传感器内部帧率 (FPS) — 始终高亮当前实时具体数值
+            cRate.Controls.Add(new Label { Text = L("传感器 FPS", "Sensor FPS"), Location = new Point(16, 86), Size = new Size(86, 20), ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Bold) });
+            string[] fpsTitles = {
+                L("恢复跟随", "Auto"),
+                "2000 FPS (500µs)",
+                "4000 FPS (250µs)",
+                "8000 FPS (125µs)",
+                "16000 FPS (62.5µs)"
+            };
+            int autoW = 94, gapF = 6;
+            int fbW = (CARD_W - rLeft - 16 - autoW - gapF * 4) / 4;
+            int[] order = new int[] { 1, 2, 3, 4, 0 };
+            for (int pos = 0; pos < 5; pos++)
+            {
+                byte fm = (byte)order[pos];
+                int bw = (fm == 0) ? autoW : fbW;
+                int bx = rLeft + pos * (fbW + gapF);
+                var b = MakeMiniBtn(fpsTitles[fm], new Point(bx, 79), bw);
+                b.Height = 32;
+                b.Font = new Font("Microsoft YaHei UI", fm == 0 ? 8.1f : 8.5f, FontStyle.Bold);
+                b.Enabled = false;
+                b.Click += (s, e) => OnSensorFpsClick(fm);
+                _fpsBtns[fm] = b;
+                cRate.Controls.Add(b);
+            }
+
+            _lblFpsHint = new Label { Location = new Point(104, 115), Size = new Size(CARD_W - 120, 15), ForeColor = Color.FromArgb(132, 148, 168), Font = new Font("Microsoft YaHei UI", 7.6f), Text = L("选好回报率点右下角「应用」；传感器 FPS 与下方预设点完即刻生效并写入板载。", "Click Apply after picking polling rate; Sensor FPS & presets apply immediately.") };
+            cRate.Controls.Add(_lblFpsHint);
+
+            // 分隔细线
+            cRate.Controls.Add(new Panel { Location = new Point(16, 136), Size = new Size(CARD_W - 32, 1), BackColor = Color.FromArgb(42, 50, 60) });
+
+            // 第 3 行：4 档一键手感预设（点击即刻生效）
+            cRate.Controls.Add(new Label { Text = L("手感预设", "Presets"), Location = new Point(16, 144), AutoSize = true, ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Bold) });
+            cRate.Controls.Add(new Label { Text = L("v1.07.00+ 全部 4 档断电重启自动记住 · 支持 Ctrl+Z 撤销", "v1.07.00+ persists all 4 modes · Ctrl+Z Undo"), Location = new Point(82, 145), AutoSize = true, ForeColor = Color.FromArgb(118, 134, 152), Font = new Font("Microsoft YaHei UI", 7.6f) });
+            string[] pTitles = {
+                L("① 原厂默认", "① Stock 8K"),
+                L("② 8K 极脆跟手", "② 8K Crisp"),
+                L("③ 16K 高频跟手", "③ 16K Sync"),
+                L("④ 自由高响应", "④ Free Async")
+            };
+            string[] pBadges = { L("默认", "Stock"), L("推荐", "Best"), L("进阶", "Pro"), L("类 V3", "V3 Feel") };
+            string[] pSubs   = {
+                L("官方出厂手感，较稳偏柔\n适合日常使用或做基准对比", "Factory default smooth feel\nStable baseline comparison"),
+                L("保留帧同步，去除粘滞感\n起手干脆稳准 · 竞技首选", "8K Frame Sync, zero lag feel\nSnappy · Competitive pick"),
+                L("高频帧同步，微调更敏锐\n适合高刷屏长跟枪与快定位", "High-freq sync, sharp micro-aim\nGreat for high-Hz tracking"),
+                L("关闭帧同步，还原 V3 冲劲\n急停甩枪更直接 · 随时切回", "Frame Sync OFF, raw V3 punch\nAuto-retrains on exit (00E6)")
+            };
+            Color[] pCols = {
+                Color.FromArgb(148, 163, 184),
+                Color.FromArgb(68, 214, 44),
+                Color.FromArgb(56, 189, 248),
+                Color.FromArgb(251, 146, 60)
+            };
+            int btnW = (CARD_W - 32 - 30) / 4, gap = 10;
+            for (int i = 0; i < 4; i++)
+            {
+                int idx = i;
+                var card = new QuickPresetCard
+                {
+                    Location = new Point(16 + i * (btnW + gap), 165),
+                    Size = new Size(btnW, 62),
+                    TitleText = pTitles[i],
+                    BadgeText = pBadges[i],
+                    ActiveTagText = L("生效中", "ACTIVE"),
+                    SubText = pSubs[i],
+                    Accent = pCols[i],
+                    Enabled = false
+                };
+                card.Click += (s, e) => ApplyQuickPresetClick(idx);
+                _presetBtns[i] = card;
+                cRate.Controls.Add(card);
+            }
             p.Controls.Add(cRate);
 
-            // Card 2: DPI 档位
-            var cDpi = new CardPanel { Location = new Point(0, 114), Size = new Size(482, 294), CardTitle = L("板载 DPI 档位", "Onboard DPI Stages"), CardSubtitle = L("100 – 50,000 DPI (步进 50)", "100 – 50,000 DPI (step 50)") };
-            _chkSplitXY = new CheckBox { Text = L("独立设置 X / Y", "Split X / Y DPI"), Location = new Point(16, 48), AutoSize = true, ForeColor = C_MUTED };
+            // Card 2: DPI 档位（放在传感器精调卡片下方）
+            var cDpi = new CardPanel { Location = new Point(0, 614), Size = new Size(482, 260), CardTitle = L("板载 DPI 档位", "Onboard DPI Stages"), CardSubtitle = L("100 – 50,000 DPI (步进 50)", "100 – 50,000 DPI (step 50)") };
+            _chkSplitXY = new CheckBox { Text = L("独立设置 X / Y", "Split X / Y DPI"), Location = new Point(16, 44), AutoSize = true, ForeColor = C_MUTED };
             _chkSplitXY.CheckedChanged += (s, e) => UpdateDpiSplitUi();
-            _btnAddStage = MakeMiniBtn(L("+ 增加档位", "+ Add Stage"), new Point(272, 44), 96);
-            _btnDelStage = MakeMiniBtn(L("- 删除末档", "- Remove"), new Point(374, 44), 92);
+            _btnAddStage = MakeMiniBtn(L("+ 增加档位", "+ Add Stage"), new Point(272, 40), 96);
+            _btnDelStage = MakeMiniBtn(L("- 删除末档", "- Remove"), new Point(374, 40), 92);
             _btnAddStage.Click += (s, e) => { if (_stageCount < 5) { _stageCount++; UpdateDpiRowsVisible(); } };
             _btnDelStage.Click += (s, e) => { if (_stageCount > 1) { _stageCount--; UpdateDpiRowsVisible(); } };
             cDpi.Controls.AddRange(new Control[] { _chkSplitXY, _btnAddStage, _btnDelStage });
@@ -1166,15 +1251,15 @@ namespace ViperConfig4
             for (int i = 0; i < 5; i++)
             {
                 int idx = i;
-                var row = new Panel { Location = new Point(14, 82 + i * 40), Size = new Size(452, 34), BackColor = Color.FromArgb(30, 36, 44) };
-                var rad = new RadioButton { Text = L("档位 ", "Stage ") + (i + 1), Location = new Point(10, 7), Width = 78, ForeColor = C_TEXT, Checked = (i == 0) };
+                var row = new Panel { Location = new Point(14, 74 + i * 35), Size = new Size(452, 31), BackColor = Color.FromArgb(30, 36, 44) };
+                var rad = new RadioButton { Text = L("档位 ", "Stage ") + (i + 1), Location = new Point(10, 6), Width = 78, ForeColor = C_TEXT, Checked = (i == 0) };
                 rad.CheckedChanged += (s, e) => {
                     if (rad.Checked) for (int j = 0; j < 5; j++) if (j != idx) _dpiRadios[j].Checked = false;
                 };
-                var lx = new Label { Text = "X:", Location = new Point(102, 8), AutoSize = true, ForeColor = C_MUTED };
-                var nx = MakeNum(100, 50000, defDpi[i], 50, new Point(126, 5), 104);
-                var ly = new Label { Text = "Y:", Location = new Point(256, 8), AutoSize = true, ForeColor = C_MUTED };
-                var ny = MakeNum(100, 50000, defDpi[i], 50, new Point(280, 5), 104);
+                var lx = new Label { Text = "X:", Location = new Point(102, 7), AutoSize = true, ForeColor = C_MUTED };
+                var nx = MakeNum(100, 50000, defDpi[i], 50, new Point(126, 4), 104);
+                var ly = new Label { Text = "Y:", Location = new Point(256, 7), AutoSize = true, ForeColor = C_MUTED };
+                var ny = MakeNum(100, 50000, defDpi[i], 50, new Point(280, 4), 104);
                 nx.ValueChanged += (s, e) => { if (!_loadingUi && !_chkSplitXY.Checked) ny.Value = nx.Value; };
                 row.Controls.AddRange(new Control[] { rad, lx, nx, ly, ny });
                 _dpiRadios[i] = rad; _dpiX[i] = nx; _dpiY[i] = ny; _dpiRows[i] = row;
@@ -1183,7 +1268,7 @@ namespace ViperConfig4
             p.Controls.Add(cDpi);
 
             // Card 3: 工作高度 LOD（抬起落地顺滑滑轨）
-            var cLod = new CardPanel { Location = new Point(496, 114), Size = new Size(CARD_W - 496, 164), CardTitle = L("抬起落地高度 (LOD)", "Lift-Off & Landing (LOD)"), CardSubtitle = L("26 级非对称顺滑调节 · 越低抬鼠越早断开", "26-level asymmetric · Lower = earlier cut-off") };
+            var cLod = new CardPanel { Location = new Point(494, 614), Size = new Size(CARD_W - 494, 148), CardTitle = L("抬起落地高度 (LOD)", "Lift-Off & Landing (LOD)"), CardSubtitle = L("26 级非对称", "26-level") };
             _radLodSym  = new RadioButton { Text = L("对称预设", "Symmetric"), Location = new Point(16, 48), AutoSize = true, ForeColor = C_TEXT };
             _radLodAsym = new RadioButton { Text = L("非对称精调", "Asymmetric"), Location = new Point(124, 48), AutoSize = true, ForeColor = C_TEXT, Checked = true };
             _cmbLodPreset = new DarkComboBox { Location = new Point(16, 86), Width = 200 };
@@ -1216,16 +1301,16 @@ namespace ViperConfig4
             p.Controls.Add(cLod);
 
             // Card 4: 休眠与低电量
-            var cPwr = new CardPanel { Location = new Point(496, 290), Size = new Size(CARD_W - 496, 118), CardTitle = L("休眠与低电量", "Power"), CardSubtitle = L("板载省电策略", "Sleep & Low-Bat") };
-            cPwr.Controls.Add(new Label { Text = L("自动休眠 (秒):", "Idle Sleep (sec):"), Location = new Point(16, 54), AutoSize = true, ForeColor = C_MUTED });
-            _numSleep = MakeNum(0, 65535, 300, 60, new Point(140, 50), 96);
-            cPwr.Controls.Add(new Label { Text = L("低电提示 (%):", "Low Battery (%):"), Location = new Point(16, 86), AutoSize = true, ForeColor = C_MUTED });
-            _numLowBat = MakeNum(5, 100, 30, 5, new Point(140, 82), 96);
+            var cPwr = new CardPanel { Location = new Point(494, 772), Size = new Size(CARD_W - 494, 102), CardTitle = L("休眠与低电量", "Power"), CardSubtitle = L("板载省电", "Sleep & Bat") };
+            cPwr.Controls.Add(new Label { Text = L("自动休眠 (秒):", "Idle Sleep (sec):"), Location = new Point(16, 44), AutoSize = true, ForeColor = C_MUTED });
+            _numSleep = MakeNum(0, 65535, 300, 60, new Point(140, 40), 96);
+            cPwr.Controls.Add(new Label { Text = L("低电提示 (%):", "Low Battery (%):"), Location = new Point(16, 72), AutoSize = true, ForeColor = C_MUTED });
+            _numLowBat = MakeNum(5, 100, 30, 5, new Point(140, 68), 96);
             cPwr.Controls.AddRange(new Control[] { _numSleep, _numLowBat });
             p.Controls.Add(cPwr);
 
             // Card 5: 无线接收器 3 路独立 LED
-            _cardLed = new CardPanel { Location = new Point(0, 420), Size = new Size(CARD_W, 114), CardTitle = L("无线接收器 3 路独立 LED", "Wireless Dongle 3-LED Indicators"), CardSubtitle = L("当前为 USB 有线模式，接无线接收器 (00E6) 时自动激活", "USB wired mode — active when connected via 00E6 wireless dongle"), SubtitleColor = C_WARN };
+            _cardLed = new CardPanel { Location = new Point(0, 884), Size = new Size(CARD_W, 100), CardTitle = L("无线接收器 3 路独立 LED", "Wireless Dongle 3-LED Indicators"), CardSubtitle = L("接无线接收器 (00E6) 时自动激活", "Active on 00E6 dongle"), SubtitleColor = C_WARN };
             string[] ledNames = new[] { L("LED 1（连接状态）", "LED 1 (Connection)"), L("LED 2（电量指示）", "LED 2 (Battery)"), L("LED 3（轮询率指示）", "LED 3 (Polling Rate)") };
             object[] ledOpts = new object[] { L("0 · 关闭", "0 · Off"), L("1 · 连接", "1 · Connection"), L("2 · 电量", "2 · Battery"), L("3 · 轮询率", "3 · Polling Rate"), L("4 · 电量警告", "4 · Low-Bat Alert") };
             for (int i = 0; i < 3; i++)
@@ -1272,85 +1357,21 @@ namespace ViperConfig4
 
         void BuildPageSensor(Panel p)
         {
-            p.AutoScroll = true;
-
-            // Card 1: 实时状态（默认用大白话，晦涩十六进制寄存器默认隐藏，点右上「高级 / 寄存器」展开）
-            _cardTel = new CardPanel { Location = new Point(0, 0), Size = new Size(CARD_W, 74), CardTitle = L("传感器实时状态", "Live Sensor Status"), CardSubtitle = "" };
-            _lblSensorMode = new Label { Location = new Point(16, 40), Size = new Size(CARD_W - 180, 24), Font = new Font("Microsoft YaHei UI", 10.0f, FontStyle.Bold), ForeColor = C_ACCENT, Text = L("等待读取...", "Waiting...") };
-            _lblSensorRegs = new Label { Location = new Point(16, 66), Size = new Size(CARD_W - 32, 22), Font = new Font("Consolas", 8.5f), ForeColor = C_MUTED, Visible = false, Text = "" };
-            _btnToggleDev = MakeMiniBtn(L("高级 / 寄存器 ▾", "Developer / Regs ▾"), new Point(CARD_W - 150, 12), 134);
+            // 已合并进首页 (_pages[0])：紧贴 Card 1 (频率与手感中枢, y=0..240) 下方
+            // Card 2: 帧同步 & 16K 高频独立开关（即切即写 · 重启有效）
+            var cSw = new CardPanel { Location = new Point(0, 250), Size = new Size(CARD_W, 88), CardTitle = L("帧同步与 16K 高频开关", "Frame Sync & 16K Switches"), CardSubtitle = "" };
+            _lblSensorMode = new Label { Location = new Point(220, 13), Size = new Size(CARD_W - 380, 20), Font = new Font("Microsoft YaHei UI", 8.4f, FontStyle.Bold), ForeColor = C_ACCENT, TextAlign = ContentAlignment.MiddleRight, Text = "" };
+            _btnToggleDev = MakeMiniBtn(L("高级 / 寄存器 ▾", "Regs ▾"), new Point(CARD_W - 148, 11), 132);
             _btnToggleDev.Height = 24;
-            _btnToggleDev.Font = new Font("Microsoft YaHei UI", 8.0f);
+            _btnToggleDev.Font = new Font("Microsoft YaHei UI", 7.9f);
             _btnToggleDev.ForeColor = C_MUTED;
             _btnToggleDev.Click += (s, e) => {
                 _showDevRegs = !_showDevRegs;
-                _lblSensorRegs.Visible = _showDevRegs;
-                _cardTel.Height = _showDevRegs ? 96 : 74;
-                int dy = _showDevRegs ? 22 : -22;
-                foreach (Control cc in p.Controls)
-                {
-                    if (cc != _cardTel) cc.Top += dy;
-                }
+                if (_cardTel != null) _cardTel.Visible = _showDevRegs;
                 if (_cardDbg != null) _cardDbg.Visible = _showDevRegs;
-                _btnToggleDev.Text = _showDevRegs ? L("收起寄存器 ▴", "Hide Regs ▴") : L("高级 / 寄存器 ▾", "Developer / Regs ▾");
-                _cardTel.Invalidate();
+                _btnToggleDev.Text = _showDevRegs ? L("收起寄存器 ▴", "Hide Regs ▴") : L("高级 / 寄存器 ▾", "Regs ▾");
             };
-            _cardTel.Controls.AddRange(new Control[] { _lblSensorMode, _lblSensorRegs, _btnToggleDev });
-            p.Controls.Add(_cardTel);
-
-            // Card 2: 4 档一键切换预设
-            var cPre = new CardPanel { Location = new Point(0, 84), Size = new Size(CARD_W, 130), CardTitle = L("手感模式一键切换（点击即刻生效）", "Feel & Frame Sync Presets"), CardSubtitle = L("v1.07.00+ 全部 4 档支持断电重启自动记住 · Ctrl+Z 可撤销", "v1.07.00+ persists all 4 modes in Flash · Ctrl+Z Undo") };
-            string[] pTitles = {
-                L("① 原厂默认", "① Stock 8K"),
-                L("② 8K 极脆跟手", "② 8K Crisp"),
-                L("③ 16K 高频跟手", "③ 16K Sync"),
-                L("④ 自由高响应", "④ Free Async")
-            };
-            string[] pBadges = { L("默认", "Stock"), L("推荐", "Best"), L("进阶", "Pro"), L("类 V3", "V3 Feel") };
-            string[] pSubs   = {
-                L("官方出厂手感，较稳偏柔\n适合日常使用或做基准对比", "Factory default smooth feel\nStable baseline comparison"),
-                L("保留帧同步，去除粘滞感\n起手干脆稳准 · 竞技首选", "8K Frame Sync, zero lag feel\nSnappy · Competitive pick"),
-                L("高频帧同步，微调更敏锐\n适合高刷屏长跟枪与快定位", "High-freq sync, sharp micro-aim\nGreat for high-Hz tracking"),
-                L("关闭帧同步，还原 V3 冲劲\n急停甩枪更直接 · 随时切回", "Frame Sync OFF, raw V3 punch\nAuto-retrains on exit (00E6)")
-            };
-            Color[] pCols = {
-                Color.FromArgb(148, 163, 184),
-                Color.FromArgb(68, 214, 44),
-                Color.FromArgb(56, 189, 248),
-                Color.FromArgb(251, 146, 60)
-            };
-            int btnW = 196, gap = 10;
-            for (int i = 0; i < 4; i++)
-            {
-                int idx = i;
-                var card = new QuickPresetCard
-                {
-                    Location = new Point(16 + i * (btnW + gap), 42),
-                    Size = new Size(btnW, 62),
-                    TitleText = pTitles[i],
-                    BadgeText = pBadges[i],
-                    ActiveTagText = L("生效中", "ACTIVE"),
-                    SubText = pSubs[i],
-                    Accent = pCols[i],
-                    Enabled = false
-                };
-                card.Click += (s, e) => ApplyQuickPresetClick(idx);
-                _presetBtns[i] = card;
-                cPre.Controls.Add(card);
-            }
-            cPre.Controls.Add(new Label
-            {
-                Location = new Point(16, 108),
-                Size = new Size(CARD_W - 32, 16),
-                Font = new Font("Microsoft YaHei UI", 7.9f),
-                ForeColor = Color.FromArgb(132, 148, 168),
-                Text = L("提示：刷入 v1.07.00 固件后，全部 4 档（含 16K 与自由异步）均会写入板载 Flash，断电/重启/换电脑自动保持。",
-                         "Tip: With v1.07.00 firmware, all 4 modes (including 16K & Free Async) persist in onboard Flash across reboots & PCs.")
-            });
-            p.Controls.Add(cPre);
-
-            // Card 3: 帧同步 & 16K 高频独立开关（即切即写 · 重启有效）
-            var cSw = new CardPanel { Location = new Point(0, 224), Size = new Size(CARD_W, 84), CardTitle = L("帧同步与 16K 高频开关", "Frame Sync & 16K Switches"), CardSubtitle = L("独立控制 · 点击即刻写入板载，不影响死区与平滑", "Instant toggle · Keeps your deadzone & smoothing") };
+            cSw.Controls.AddRange(new Control[] { _lblSensorMode, _btnToggleDev });
             int halfW = (CARD_W - 44) / 2;
             // 左：帧同步开关
             cSw.Controls.Add(new Label { Text = L("帧同步开关 (Frame Sync)", "Frame Sync"), Location = new Point(16, 40), AutoSize = true, ForeColor = C_TEXT, Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Bold) });
@@ -1370,39 +1391,8 @@ namespace ViperConfig4
             cSw.Controls.AddRange(new Control[] { _lblFsPersist, _tglFrameSync, _lbl16kPersist, _tglOc16k });
             p.Controls.Add(cSw);
 
-            // Card 3b: 传感器内部帧率 (FPS) 独立调节（始终高亮当前实时具体数值 · 与 USB 轮询率解耦）
-            var cFps = new CardPanel { Location = new Point(0, 318), Size = new Size(CARD_W, 102), CardTitle = L("传感器内部帧率 (FPS)", "Sensor Internal FPS"), CardSubtitle = "" };
-            _lblFpsCompare = new Label { Location = new Point(CARD_W - 336, 13), Size = new Size(320, 20), ForeColor = Color.FromArgb(56, 189, 248), Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight, Text = "" };
-            // 按钮索引对应 fpsMode: 1=2000, 2=4000, 3=8000, 4=16000, 0=恢复跟随
-            string[] fpsTitles = {
-                L("恢复跟随", "Auto"),
-                "2000 FPS (500µs)",
-                "4000 FPS (250µs)",
-                "8000 FPS (125µs)",
-                "16000 FPS (62.5µs)"
-            };
-            int autoW = 104, gapF = 8;
-            int fbW = (CARD_W - 32 - autoW - gapF * 4) / 4;
-            int[] order = new int[] { 1, 2, 3, 4, 0 };
-            for (int pos = 0; pos < 5; pos++)
-            {
-                byte fm = (byte)order[pos];
-                int bw = (fm == 0) ? autoW : fbW;
-                int bx = 16 + pos * (fbW + gapF);
-                var b = MakeMiniBtn(fpsTitles[fm], new Point(bx, 42), bw);
-                b.Height = 32;
-                b.Font = new Font("Microsoft YaHei UI", fm == 0 ? 8.2f : 8.8f, FontStyle.Bold);
-                b.Enabled = false;
-                b.Click += (s, e) => OnSensorFpsClick(fm);
-                _fpsBtns[fm] = b;
-                cFps.Controls.Add(b);
-            }
-            _lblFpsHint = new Label { Location = new Point(16, 80), Size = new Size(CARD_W - 32, 16), ForeColor = Color.FromArgb(132, 148, 168), Font = new Font("Microsoft YaHei UI", 7.9f), Text = L("与 USB 轮询率独立调节：例如 USB 设 1000/2000 Hz 省电或兼容，传感器仍可独立锁在 8000 / 16000 FPS。", "Decoupled from USB polling: e.g. run 1K/2K USB while locking sensor at 8K/16K FPS.") };
-            cFps.Controls.AddRange(new Control[] { _lblFpsCompare, _lblFpsHint });
-            p.Controls.Add(cFps);
-
-            // Card 4: 死区与落地平滑顺滑滑轨 + 通俗开关（点底部「应用」存入板载）
-            var cAdv = new CardPanel { Location = new Point(0, 430), Size = new Size(CARD_W, 256), CardTitle = L("手感精细调校（板载掉电持久化）", "Fine Feel Tuning (Onboard Flash Persistent)"), CardSubtitle = L("拖动滑轨可实时查看手感提示，修改后点击右下角「应用」存入鼠标板载", "Drag sliders for live feel hints — click Apply to save to mouse Flash") };
+            // Card 3: 死区与落地平滑顺滑滑轨 + 通俗开关（点底部「应用」存入板载）
+            var cAdv = new CardPanel { Location = new Point(0, 348), Size = new Size(CARD_W, 256), CardTitle = L("手感精细调校（板载掉电持久化）", "Fine Feel Tuning (Onboard Flash Persistent)"), CardSubtitle = L("拖动滑轨可实时查看手感提示，修改后点击右下角「应用」存入鼠标板载", "Drag sliders for live feel hints — click Apply to save to mouse Flash") };
             _lblHookNotice = new Label { Location = new Point(16, 42), Size = new Size(590, 18), ForeColor = C_WARN, UseMnemonic = false, Font = new Font("Microsoft YaHei UI", 8.3f), Text = "" };
             _btnRestoreSensor = MakeMiniBtn(L("一键恢复 V4 原厂基线", "Restore Stock Baseline"), new Point(CARD_W - 204, 38), 188);
             _btnRestoreSensor.BackColor = Color.FromArgb(46, 36, 26);
@@ -1458,7 +1448,13 @@ namespace ViperConfig4
             p.Controls.Add(cAdv);
 
             // Card 5: 专家寄存器调试条（默认完全隐藏，点右上「高级 / 寄存器」展开）
-            _cardDbg = new CardPanel { Location = new Point(0, 696), Size = new Size(CARD_W, 76), Visible = false, CardTitle = L("寄存器调试器 (SPI Bank/Reg · 仅开发者)", "SPI Register Debugger (Developers Only)"), CardSubtitle = L("普通玩家无需操作 · 默认只读保护，避免误写未知寄存器", "Not needed for daily use · Read-only by default") };
+            // 默认隐藏：十六进制遥测条与 SPI 寄存器调试器（放在首页最底部，点「高级 / 寄存器」展开）
+            _cardTel = new CardPanel { Location = new Point(0, 994), Size = new Size(CARD_W, 64), Visible = false, CardTitle = L("寄存器实时遥测（仅开发者）", "Raw Register Telemetry (Dev)"), CardSubtitle = "" };
+            _lblSensorRegs = new Label { Location = new Point(16, 36), Size = new Size(CARD_W - 32, 22), Font = new Font("Consolas", 8.5f), ForeColor = C_MUTED, Text = "" };
+            _cardTel.Controls.Add(_lblSensorRegs);
+            p.Controls.Add(_cardTel);
+
+            _cardDbg = new CardPanel { Location = new Point(0, 1068), Size = new Size(CARD_W, 76), Visible = false, CardTitle = L("寄存器调试器 (SPI Bank/Reg · 仅开发者)", "SPI Register Debugger (Developers Only)"), CardSubtitle = L("普通玩家无需操作 · 默认只读保护，避免误写未知寄存器", "Not needed for daily use · Read-only by default") };
             _cardDbg.Controls.Add(new Label { Text = "Bank:", Location = new Point(16, 44), AutoSize = true, ForeColor = C_MUTED });
             _numDbgBank = MakeNum(0, 31, 0, 1, new Point(62, 40), 60);
             _cardDbg.Controls.Add(new Label { Text = "Reg(Hex):", Location = new Point(136, 44), AutoSize = true, ForeColor = C_MUTED });
@@ -1789,6 +1785,7 @@ namespace ViperConfig4
 
         void SwitchTab(int idx)
         {
+            if (idx == 2) idx = 0;
             _currentTab = idx;
             for (int i = 0; i < 5; i++)
             {
@@ -1804,7 +1801,7 @@ namespace ViperConfig4
 
         void ApplyLanguage()
         {
-            _navBtns[0].Text = _zh ? "⚡  性能与基础" : "⚡  Performance";
+            _navBtns[0].Text = _zh ? "⚡  性能与传感器" : "⚡  Performance";
             _navBtns[1].Text = _zh ? "📈  动态与角度" : "📈  Dynamic & Angle";
             _navBtns[2].Text = _zh ? "🔬  传感器与 8K" : "🔬  Sensor & 8K";
             _navBtns[3].Text = _zh ? "⏱  8K 实测与按键" : "⏱  8K Lab & Keys";
@@ -1831,7 +1828,7 @@ namespace ViperConfig4
                 for (int i = 0; i < 5; i++) _pages[i].Controls.Clear();
                 BuildPagePerformance(_pages[0]);
                 BuildPageDynamic(_pages[1]);
-                BuildPageSensor(_pages[2]);
+                BuildPageSensor(_pages[0]);
                 BuildPageLab(_pages[3]);
                 BuildPageFirmware(_pages[4]);
                 ApplyLanguage();
@@ -2399,6 +2396,30 @@ namespace ViperConfig4
                     bool ledOk = _transport.SetDongleLeds((byte)_cmbLeds[0].SelectedIndex, (byte)_cmbLeds[1].SelectedIndex, (byte)_cmbLeds[2].SelectedIndex);
                     allOk &= ledOk; log.Add("LED:" + (ledOk ? "OK" : "FAIL"));
                 }
+                if (_snap.HookActive)
+                {
+                    byte dz = (byte)Math.Max(0, Math.Min(63, _sldDeadzone.Value));
+                    byte landA, landB;
+                    LandingSliderToRegs(_sldLanding.Value, out landA, out landB);
+                    bool fsOn = _tglFrameSync.Checked;
+                    bool oc16k = fsOn && _tglOc16k.Checked;
+                    if (_snap.Sensor.PersistSupported)
+                    {
+                        bool ok = _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, !fsOn, _snap.Sensor.PersistFpsOverride);
+                        allOk &= ok;
+                        log.Add(ok ? "传感器持久化:OK" : "传感器持久化:FAIL");
+                    }
+                    else
+                    {
+                        bool ok1 = _transport.SpiModifyBits(0, 0x40, 0x80, _chkDisableRest.Checked ? (byte)0x80 : (byte)0x00);
+                        bool ok2 = _transport.SpiWriteVerified(0, 0x56, _chkAngleSnap.Checked ? (byte)0x0D : (byte)0x00);
+                        bool ok3 = _transport.SpiModifyBits(5, 0x44, 0x40, _chkDownshift.Checked ? (byte)0x40 : (byte)0x00);
+                        bool ok4 = _transport.SpiModifyBits(6, 0x6B, 0x3F, dz);
+                        bool ok5 = _transport.WriteLandingSmoothing(landA, landB);
+                        allOk &= ok1 && ok2 && ok3 && ok4 && ok5;
+                        log.Add("传感器:" + ((ok1 && ok2 && ok3 && ok4 && ok5) ? "OK" : "PARTIAL"));
+                    }
+                }
             }
             else if (_currentTab == 1)
             {
@@ -2494,6 +2515,13 @@ namespace ViperConfig4
             Application.DoEvents();
             try
             {
+                // 如果用户刚在首页点了新的 USB 回报率（如 1K Hz）还没点应用，先顺手切过去再应用独立 FPS
+                if (_currentTab == 0 && _selectedRate > 0 && _selectedRate <= 8000 && _selectedRate != _snap.PollingRateHz)
+                {
+                    _transport.SetPollingRate(_selectedRate);
+                    System.Threading.Thread.Sleep(160);
+                    _snap.PollingRateHz = _selectedRate;
+                }
                 string detail;
                 bool ok = _transport.ApplySensorFpsOverride(_snap, fpsMode, _zh, out detail);
                 ReadSnapshotAndBind();
