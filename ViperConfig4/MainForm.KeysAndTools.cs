@@ -55,40 +55,8 @@ namespace ViperConfig4
         NotifyIcon _trayIcon;
         bool _trayBalloonShown;
 
-        // === 鼠标灵敏度配对（Raw Input） ===
-        const uint RIDI_DEVICENAME = 0x20000007;
-        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern uint GetRawInputDeviceInfo(IntPtr hDevice, uint uiCommand, StringBuilder pData, ref uint pcbSize);
-
-        [StructLayout(LayoutKind.Sequential)]
-        struct RAWMOUSE_DATA
-        {
-            public ushort usFlags;
-            public uint ulButtons;
-            public uint ulRawButtons;
-            public int lLastX;
-            public int lLastY;
-            public uint ulExtraInformation;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        struct RAWINPUT_MOUSE
-        {
-            public RAWINPUTHEADER header;
-            public RAWMOUSE_DATA mouse;
-        }
-
-        readonly Dictionary<IntPtr, bool> _rawDeviceIsV4 = new Dictionary<IntPtr, bool>();
-        CheckBox _chkMatchActive;
-        ComboBox _cmbMatchMode;
-        Button _btnMatchStage;
-        Button _btnMatchApply;
-        Label _lblMatchRef;
-        Label _lblMatchV4;
-        Label _lblMatchResult;
-        long _matchRefCounts;
-        long _matchV4Counts;
-        int _matchSeqPhase; // 0=录参考鼠, 1=录 V4 Pro
+        // === 鼠标灵敏度配对（已迁移至独立向导 SensitivityMatcherDialog） ===
+        CheckBox _chkMatchActive = null;
 
         // === 按钮动作定义项 ===
         sealed class BtnActionItem
@@ -796,106 +764,82 @@ namespace ViperConfig4
         }
 
         // ====================================================================
-        // 鼠标灵敏度配对卡片（挂载到 8K 实测页下方）
+        // 鼠标灵敏度配对入口卡片（点击打开雷云风格独立可视化向导弹窗）
         // ====================================================================
         void BuildSensitivityMatcherCard(Panel p, int topY)
         {
             var c = new CardPanel
             {
-                Location = new Point(0, topY), Size = new Size(CARD_W, 186),
+                Location = new Point(0, topY), Size = new Size(CARD_W, 128),
                 CardTitle = L("🎯 鼠标灵敏度配对（Sensitivity Matcher）", "🎯 Sensitivity Matcher"),
-                CardSubtitle = L("通过 Raw Input 对比参考旧鼠标与 V4 Pro 移动相同距离的原始 counts，一键算出等效 DPI",
-                                 "Compare raw counts over the same distance vs your old mouse and compute exact equivalent DPI")
+                CardSubtitle = L("把毒蝰 V4 Pro 的实际移动手感，一键调成和你的旧鼠标一模一样",
+                                 "Match your Viper V4 Pro's real-world feel to your old mouse in seconds")
             };
-            _chkMatchActive = new CheckBox
+            var lblHint = new Label
             {
-                Text = L("开始测量", "Start Measuring"), Location = new Point(16, 48), AutoSize = true,
-                ForeColor = C_CYAN, Font = new Font("Microsoft YaHei UI", 9.2f, FontStyle.Bold)
+                Text = L("两只鼠标并排一起滑一下（也支持单手先后滑），自动对比快慢并算出最接近的 DPI。\n全程可视化双轨引导，无需懂任何参数，算完一键应用！",
+                         "Slide both mice together (or one by one) to compare speed visually and auto-calculate your matched DPI.\nNo technical jargon — just slide and click Apply!"),
+                Location = new Point(16, 54), Size = new Size(CARD_W - 240, 50),
+                ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.8f)
             };
-            _chkMatchActive.CheckedChanged += (s, e) => ToggleRawInput(_chkMatchActive.Checked || (_chkRawMeasure != null && _chkRawMeasure.Checked));
-
-            _cmbMatchMode = MakeDarkCombo(new Point(132, 45), 178);
-            _cmbMatchMode.Items.AddRange(new object[] { L("模式 A：双鼠同步横移", "Mode A: Both At Once"), L("模式 B：先后单手横移", "Mode B: One By One") });
-            _cmbMatchMode.SelectedIndex = 0;
-            _cmbMatchMode.SelectedIndexChanged += (s, e) => { _matchSeqPhase = 0; UpdateMatcherUi(); };
-
-            _btnMatchStage = MakeMiniBtn(L("下一步：测 V4 Pro", "Next: Measure V4P"), new Point(318, 43), 138);
-            _btnMatchStage.Visible = false;
-            _btnMatchStage.Click += (s, e) => { _matchSeqPhase = (_matchSeqPhase == 0) ? 1 : 0; UpdateMatcherUi(); };
-
-            var btnReset = MakeMiniBtn(L("清零重测", "Reset"), new Point(CARD_W - 266, 43), 86);
-            btnReset.Click += (s, e) => { _matchRefCounts = 0; _matchV4Counts = 0; _matchSeqPhase = 0; _rawDeviceIsV4.Clear(); UpdateMatcherUi(); };
-
-            _btnMatchApply = MakeMiniBtn(L("一键应用目标 DPI", "Apply Target DPI"), new Point(CARD_W - 172, 43), 156);
-            _btnMatchApply.BackColor = C_ACCENTD; _btnMatchApply.ForeColor = C_ACCENT; _btnMatchApply.FlatAppearance.BorderColor = C_ACCENT;
-            _btnMatchApply.Click += (s, e) => ApplyMatchedDpi();
-
-            _lblMatchRef = new Label { Location = new Point(16, 88), Size = new Size(240, 26), Font = new Font("Consolas", 10.5f, FontStyle.Bold), ForeColor = C_AMBER };
-            _lblMatchV4 = new Label { Location = new Point(268, 88), Size = new Size(240, 26), Font = new Font("Consolas", 10.5f, FontStyle.Bold), ForeColor = C_CYAN };
-            _lblMatchResult = new Label { Location = new Point(16, 122), Size = new Size(CARD_W - 32, 28), Font = new Font("Microsoft YaHei UI", 11.0f, FontStyle.Bold), ForeColor = C_ACCENT };
-
-            c.Controls.Add(new Label
-            {
-                Text = L("用法：勾选「开始测量」，用直尺在鼠标垫上把旧鼠标和 V4 Pro 沿水平方向拖动完全相同的距离（建议 ≥ 15 cm），自动识别 VID_1532 & PID_00E5/00E6。",
-                         "How: Check Start, slide both old mouse and V4 Pro the exact same horizontal distance (>= 15 cm). Auto-detects V4 Pro (00E5/00E6)."),
-                Location = new Point(16, 156), Size = new Size(CARD_W - 32, 20),
-                ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 7.8f)
-            });
-            c.Controls.AddRange(new Control[] { _chkMatchActive, _cmbMatchMode, _btnMatchStage, btnReset, _btnMatchApply, _lblMatchRef, _lblMatchV4, _lblMatchResult });
+            var btnOpen = MakeMiniBtn(L("▶ 启动灵敏度配对", "▶ Launch Matcher"), new Point(CARD_W - 204, 56), 186);
+            btnOpen.Height = 46;
+            btnOpen.BackColor = C_ACCENTD;
+            btnOpen.ForeColor = C_ACCENT;
+            btnOpen.FlatAppearance.BorderColor = C_ACCENT;
+            btnOpen.FlatAppearance.BorderSize = 2;
+            btnOpen.Font = new Font("Microsoft YaHei UI", 10.0f, FontStyle.Bold);
+            btnOpen.Click += (s, e) => OpenSensitivityMatcherWizard();
+            c.Controls.AddRange(new Control[] { lblHint, btnOpen });
             p.Controls.Add(c);
-            UpdateMatcherUi();
         }
 
-        bool IsRawDeviceV4Pro(IntPtr hDevice)
+        void OpenSensitivityMatcherWizard()
         {
-            bool cached;
-            if (_rawDeviceIsV4.TryGetValue(hDevice, out cached)) return cached;
-            bool isV4 = false;
+            bool wasRaw = (_chkRawMeasure != null && _chkRawMeasure.Checked);
+            if (wasRaw) ToggleRawInput(false);
             try
             {
-                uint sz = 0;
-                GetRawInputDeviceInfo(hDevice, RIDI_DEVICENAME, null, ref sz);
-                if (sz > 0 && sz < 1024)
+                int curDpi = GetCurrentV4Dpi();
+                using (var dlg = new SensitivityMatcherDialog(curDpi, _zh, Icon))
                 {
-                    var sb = new StringBuilder((int)sz + 2);
-                    if (GetRawInputDeviceInfo(hDevice, RIDI_DEVICENAME, sb, ref sz) > 0)
+                    if (dlg.ShowDialog(this) == DialogResult.OK && dlg.ShouldApply)
                     {
-                        string name = sb.ToString().ToUpperInvariant();
-                        isV4 = name.Contains("VID_1532") && (name.Contains("PID_00E5") || name.Contains("PID_00E6"));
+                        ApplyTargetDpiValue(dlg.AppliedDpi);
                     }
                 }
             }
-            catch { }
-            _rawDeviceIsV4[hDevice] = isV4;
-            return isV4;
+            finally
+            {
+                if (wasRaw) ToggleRawInput(true);
+            }
         }
 
-        void ProcessSensMatcherPacket(IntPtr lParam, uint hdrSize)
+        void ApplyTargetDpiValue(int target)
         {
-            if (_chkMatchActive == null || !_chkMatchActive.Checked) return;
-            uint sz = (uint)Marshal.SizeOf(typeof(RAWINPUT_MOUSE));
-            IntPtr buf = Marshal.AllocHGlobal((int)sz);
-            try
+            if (_previewMode || _transport == null || !_snap.Connected || _snap.Stages.Count == 0)
             {
-                if (GetRawInputData(lParam, RID_INPUT, buf, ref sz, hdrSize) > 0)
-                {
-                    var raw = (RAWINPUT_MOUSE)Marshal.PtrToStructure(buf, typeof(RAWINPUT_MOUSE));
-                    int dx = Math.Abs(raw.mouse.lLastX);
-                    if (dx == 0 || (raw.mouse.usFlags & 1) != 0) return;
-                    if (_cmbMatchMode != null && _cmbMatchMode.SelectedIndex == 0)
-                    {
-                        if (IsRawDeviceV4Pro(raw.header.Device)) _matchV4Counts += dx;
-                        else _matchRefCounts += dx;
-                    }
-                    else
-                    {
-                        if (_matchSeqPhase == 0) _matchRefCounts += dx;
-                        else _matchV4Counts += dx;
-                    }
-                }
+                SetStatus(string.Format(L("预览/未连接：建议匹配 DPI = {0}。", "Preview/offline: Matched DPI = {0}."), target), C_CYAN);
+                return;
             }
-            finally { Marshal.FreeHGlobal(buf); }
+            int idx = Math.Max(0, Math.Min(_snap.Stages.Count - 1, _snap.ActiveStage - 1));
+            var stages = new List<DpiStage>();
+            for (int i = 0; i < _snap.Stages.Count; i++)
+                stages.Add(new DpiStage { X = (i == idx ? target : _snap.Stages[i].X), Y = (i == idx ? target : _snap.Stages[i].Y) });
+            if (_transport.SetDpiStages(stages, _snap.ActiveStage))
+            {
+                SetStatus(string.Format(L("✓ 已将毒蝰 V4 Pro 当前档位调整为 {0} DPI！", "✓ Updated active DPI stage to {0}!"), target), C_ACCENT);
+                ConnectSelectedDevice();
+            }
+            else
+            {
+                SetStatus(L("✗ 写入 DPI 失败，请检查鼠标连接。", "✗ Failed writing DPI."), C_ERR);
+            }
         }
+
+        void ProcessSensMatcherPacket(IntPtr lParam, uint hdrSize) { }
+
+        void UpdateMatcherUi() { }
 
         int GetCurrentV4Dpi()
         {
@@ -905,67 +849,6 @@ namespace ViperConfig4
                 return Math.Max(100, _snap.Stages[idx].X);
             }
             return 800;
-        }
-
-        void UpdateMatcherUi()
-        {
-            if (_lblMatchRef == null) return;
-            bool seq = (_cmbMatchMode != null && _cmbMatchMode.SelectedIndex == 1);
-            if (_btnMatchStage != null)
-            {
-                _btnMatchStage.Visible = seq;
-                _btnMatchStage.Text = (_matchSeqPhase == 0) ? L("下一步：测 V4 Pro", "Next: Measure V4P") : L("切回：测参考鼠", "Back: Measure Ref");
-            }
-            string refTag = (seq && _matchSeqPhase == 0) ? " ◀" : "";
-            string v4Tag = (seq && _matchSeqPhase == 1) ? " ◀" : "";
-            _lblMatchRef.Text = string.Format(L("参考鼠: {0} counts{1}", "Ref Mouse: {0}{1}"), _matchRefCounts, refTag);
-            _lblMatchV4.Text = string.Format("V4 Pro: {0} counts{1}", _matchV4Counts, v4Tag);
-            int curDpi = GetCurrentV4Dpi();
-            if (_matchRefCounts >= 200 && _matchV4Counts >= 200)
-            {
-                double exact = curDpi * ((double)_matchRefCounts / (double)_matchV4Counts);
-                int snapped = ViperTransport.NormalizeDpi((int)Math.Round(exact));
-                _lblMatchResult.Text = string.Format(
-                    L("当前 V4 Pro: {0} DPI  →  推荐目标 DPI: {1}（精确值 {2:F1}）",
-                      "Current V4P: {0} DPI  →  Target DPI: {1} (exact {2:F1})"),
-                    curDpi, snapped, exact);
-            }
-            else
-            {
-                _lblMatchResult.Text = string.Format(
-                    L("当前 V4 Pro: {0} DPI  ·  等待两只鼠标各移动至少 200 counts…",
-                      "Current V4P: {0} DPI  ·  Slide each mouse >= 200 counts…"), curDpi);
-            }
-        }
-
-        void ApplyMatchedDpi()
-        {
-            if (_matchRefCounts < 200 || _matchV4Counts < 200)
-            {
-                SetStatus(L("请先完成两只鼠标的测量（各 ≥ 200 counts）。", "Measure both mice (>= 200 counts) first."), C_WARN);
-                return;
-            }
-            int curDpi = GetCurrentV4Dpi();
-            int target = ViperTransport.NormalizeDpi((int)Math.Round(curDpi * ((double)_matchRefCounts / (double)_matchV4Counts)));
-            if (_previewMode || _transport == null || !_snap.Connected || _snap.Stages.Count == 0)
-            {
-                SetStatus(string.Format(L("预览/未连接：计算目标 DPI = {0}。", "Preview/offline: Target DPI = {0}."), target), C_CYAN);
-                return;
-            }
-            int idx = Math.Max(0, Math.Min(_snap.Stages.Count - 1, _snap.ActiveStage - 1));
-            var stages = new List<DpiStage>();
-            for (int i = 0; i < _snap.Stages.Count; i++)
-                stages.Add(new DpiStage { X = (i == idx ? target : _snap.Stages[i].X), Y = (i == idx ? target : _snap.Stages[i].Y) });
-            if (_transport.SetDpiStages(stages, _snap.ActiveStage))
-            {
-                SetStatus(string.Format(L("✓ 已将 V4 Pro 当前档位 DPI 更新为 {0}！", "✓ Updated active DPI stage to {0}!"), target), C_ACCENT);
-                if (_previewMode) LoadPreviewData(); else ConnectSelectedDevice();
-                UpdateMatcherUi();
-            }
-            else
-            {
-                SetStatus(L("✗ 写入 DPI 失败，请检查鼠标连接。", "✗ Failed writing DPI."), C_ERR);
-            }
         }
     }
 }

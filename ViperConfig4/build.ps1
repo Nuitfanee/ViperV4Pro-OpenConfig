@@ -24,6 +24,7 @@ if (Test-Path $png) { $extraArgs += "/resource:$png,ViperConfig4.app_icon.png" }
     (Join-Path $dir 'FirmwareManager.cs') `
     (Join-Path $dir 'ErrorReporter.cs') `
     (Join-Path $dir 'MacroEngine.cs') `
+    (Join-Path $dir 'SensitivityMatcherDialog.cs') `
     (Join-Path $dir 'MainForm.cs') `
     (Join-Path $dir 'MainForm.KeysAndTools.cs')
 

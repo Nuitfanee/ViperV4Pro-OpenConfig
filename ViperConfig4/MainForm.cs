@@ -1567,7 +1567,7 @@ namespace ViperConfig4
             BuildSensitivityMatcherCard(p, 306);
 
             // Card 3: 板载按键映射（暗黑自绘表头与行，拒绝刺眼白条）
-            var cBtn = new CardPanel { Location = new Point(0, 504), Size = new Size(CARD_W, 244), CardTitle = L("板载按键双层映射（只读视图）", "Onboard Button Bindings (Read-Only)"), CardSubtitle = L("标准层与 Hypershift 层当前板载动作码", "Current onboard action codes for Layer 0 & Hypershift") };
+            var cBtn = new CardPanel { Location = new Point(0, 446), Size = new Size(CARD_W, 244), CardTitle = L("板载按键双层映射（只读视图）", "Onboard Button Bindings (Read-Only)"), CardSubtitle = L("标准层与 Hypershift 层当前板载动作码", "Current onboard action codes for Layer 0 & Hypershift") };
             _lvButtons = new ListView
             {
                 Location = new Point(16, 48), Size = new Size(CARD_W - 32, 180),
