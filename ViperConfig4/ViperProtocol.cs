@@ -597,8 +597,9 @@ namespace ViperConfig4
             byte dz      = cur.Valid ? (byte)cur.DeadzoneRaw : (byte)0x00;
             byte landA   = cur.Valid ? cur.Reg12_4D : (byte)0x02;
             byte landB   = cur.Valid ? cur.Reg24_54 : (byte)0x02;
-            bool oc16k   = (fpsMode == 4) || (fpsMode == 0 && cur.Is16KActive);
-            bool fsOff   = (fpsMode == 4) ? false : !cur.FrameSyncEnabled;
+            bool oc16k   = (fpsMode == 4) || (fpsMode == 0 && cur.PersistOc16K);
+            // 使用用户持久化的帧同步开关，避免 1K/2K 低速档原厂未锁相时被误判为「主动关闭帧同步」
+            bool fsOff   = (fpsMode == 4) ? false : cur.PersistFrameSyncOff;
 
             bool ok = WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, oc16k, fsOff, fpsMode);
             if (!ok)
@@ -618,8 +619,11 @@ namespace ViperConfig4
             string[] labels = zh
                 ? new[] { "自动跟随轮询率", "2000 FPS", "4000 FPS", "8000 FPS", "16000 FPS" }
                 : new[] { "Auto (Follow Polling)", "2000 FPS", "4000 FPS", "8000 FPS", "16000 FPS" };
-            detail = string.Format(zh ? "传感器内部帧率已设为 {0}（USB 保持 {1} Hz · 重启有效）" : "Sensor FPS set to {0} (USB kept at {1} Hz · Reboot persistent)",
-                labels[fpsMode], curHz);
+            string wiredTip = (ActivePid == 0x00E5)
+                ? (zh ? "（有线模式若右上实测未变，请拔插一次 USB 线即可生效）" : " (replug USB once if wired display didn't update)")
+                : "";
+            detail = string.Format(zh ? "传感器内部帧率已设为 {0}（USB 保持 {1} Hz · 重启有效）{2}" : "Sensor FPS set to {0} (USB kept at {1} Hz · Reboot persistent){2}",
+                labels[fpsMode], curHz, wiredTip);
             return ok;
         }
 
