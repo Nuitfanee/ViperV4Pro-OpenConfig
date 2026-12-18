@@ -996,6 +996,22 @@ namespace ViperConfig4
             _btnSponsor.Click += (s, e) => ShowSponsorDialog();
             sideBar.Controls.Add(_btnSponsor);
 
+            _btnBugReport = new Button
+            {
+                Location = new Point(10, 316),
+                Size = new Size(164, 34),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(24, 32, 42),
+                ForeColor = Color.FromArgb(148, 162, 178),
+                Font = new Font("Microsoft YaHei UI", 8.6f),
+                Cursor = Cursors.Hand,
+                Text = L("🐛  提交错误日志", "🐛  Bug Report")
+            };
+            _btnBugReport.FlatAppearance.BorderColor = Color.FromArgb(56, 68, 82);
+            _btnBugReport.FlatAppearance.BorderSize = 1;
+            _btnBugReport.Click += (s, e) => ErrorReporter.ShowReportDialog(this, _zh, null, null);
+            sideBar.Controls.Add(_btnBugReport);
+
             _lblSideTip = new Label
             {
                 Dock = DockStyle.Bottom,
@@ -1819,7 +1835,8 @@ namespace ViperConfig4
             _btnExport.Text  = _zh ? "导出" : "Save";
             _btnLang.Text    = _zh ? "EN" : "中";
             _btnApply.Text   = _zh ? "应用当前页修改" : "Apply Page Changes";
-            if (_btnSponsor != null) _btnSponsor.Text = L("♡  赞助支持", "♡  Sponsor");
+            if (_btnSponsor != null) _btnSponsor.Text = L("♡  支持一下", "♡  Sponsor");
+            if (_btnBugReport != null) _btnBugReport.Text = L("🐛  提交错误日志", "🐛  Bug Report");
             if (_lblSideTip != null) _lblSideTip.Text = L(
                 "安全原则：\n• 已禁用选项滚轮防误触\n• 仅修改已验证寄存器\n• 写入后自动读回校验\n• 支持一键恢复原厂基线",
                 "Safety Rules:\n• Wheel-guard enabled\n• Verified registers only\n• Auto read-back verify\n• 1-click stock baseline");
@@ -1850,11 +1867,9 @@ namespace ViperConfig4
 
         void ShowSponsorDialog()
         {
-            // 可在程序同级放 sponsor_links.txt（格式: xianyu=... / afdian=... / kofi=... / github=...）自定义赞助链接
             string xianyuUrl = "https://www.goofish.com/item?id=1107782778955";
-            string afdianUrl = "";
-            string kofiUrl   = "";
-            string ghUrl     = "";
+            string xianyuHome = "https://www.goofish.com/personal?userId=2200686043983";
+            string ghUrl = "https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig";
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             string cfg = Path.Combine(baseDir, "sponsor_links.txt");
             if (File.Exists(cfg))
@@ -1867,8 +1882,6 @@ namespace ViperConfig4
                     string v = raw.Substring(eq + 1).Trim();
                     if (string.IsNullOrEmpty(v)) continue;
                     if (k == "xianyu" || k == "goofish") xianyuUrl = v;
-                    else if (k == "afdian") afdianUrl = v;
-                    else if (k == "kofi") kofiUrl = v;
                     else if (k == "github") ghUrl = v;
                 }
             }
@@ -1879,8 +1892,8 @@ namespace ViperConfig4
 
             using (var dlg = new Form())
             {
-                dlg.Text = L("赞助支持 · ViperConfig 4", "Sponsor · ViperConfig 4");
-                dlg.ClientSize = new Size(460, hasQr ? 488 : 300);
+                dlg.Text = L("支持一下 · ViperConfig 4", "Support · ViperConfig 4");
+                dlg.ClientSize = new Size(468, hasQr ? 496 : 312);
                 dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
                 dlg.MaximizeBox = false; dlg.MinimizeBox = false;
                 dlg.StartPosition = FormStartPosition.CenterParent;
@@ -1890,69 +1903,69 @@ namespace ViperConfig4
 
                 var lblH = new Label
                 {
-                    Text = L("♡ 感谢你喜欢 ViperConfig 4！", "♡ Thank you for using ViperConfig 4!"),
+                    Text = L("♡ 感谢支持 ViperConfig 4！", "♡ Thank you for supporting ViperConfig 4!"),
                     Font = new Font("Microsoft YaHei UI", 12f, FontStyle.Bold),
                     ForeColor = Color.FromArgb(244, 114, 182),
-                    Location = new Point(22, 18), AutoSize = true
+                    Location = new Point(22, 16), AutoSize = true
                 };
                 var lblDesc = new Label
                 {
-                    Text = L("本项目完全免费开源。如果它帮你摆脱了繁重驱动、优化了 8K 手感，\n欢迎通过闲鱼或下方渠道支持作者，助力持续逆向与更新！",
-                             "This project is 100% free & open-source. If it improved your Viper V4 Pro\nfeel or freed you from bloatware, consider supporting future updates!"),
+                    Text = L("本项目完全免费开源、严禁商用与转载。如果它帮你摆脱了雷云、\n找回了更干脆的手感，欢迎通过下方闲鱼链接自愿支持作者！",
+                             "100% free & open-source (non-commercial). If this tool improved your\nViper V4 Pro feel or freed you from bloatware, consider supporting!"),
                     ForeColor = C_MUTED,
-                    Location = new Point(22, 52), Size = new Size(416, 44)
+                    Location = new Point(22, 50), Size = new Size(424, 42)
                 };
 
                 Action<string> openUrl = (u) => { if (string.IsNullOrEmpty(u)) return; try { Process.Start(new ProcessStartInfo { FileName = u, UseShellExecute = true }); } catch { } };
 
-                var bXy = MakeMiniBtn(L("🐟 闲鱼支持 (国内推荐)", "🐟 Xianyu / Goofish (CN)"), new Point(22, 108), 202);
+                var bXy = MakeMiniBtn(L("🐟 打开闲鱼支持链接（推荐）", "🐟 Open Goofish Support Link"), new Point(22, 104), 278);
                 bXy.Height = 38; bXy.BackColor = Color.FromArgb(52, 42, 18); bXy.ForeColor = Color.FromArgb(250, 204, 21); bXy.FlatAppearance.BorderColor = Color.FromArgb(234, 179, 8);
                 bXy.Font = new Font("Microsoft YaHei UI", 9.0f, FontStyle.Bold);
                 bXy.Click += (s, e) => openUrl(xianyuUrl);
 
-                var bAf = MakeMiniBtn(L("⚡ 爱发电 (Afdian)", "⚡ Afdian (CN)"), new Point(236, 108), 202);
-                bAf.Height = 38; bAf.BackColor = Color.FromArgb(38, 28, 52); bAf.ForeColor = Color.FromArgb(192, 132, 252); bAf.FlatAppearance.BorderColor = Color.FromArgb(168, 85, 247);
-                bAf.Click += (s, e) => openUrl(afdianUrl);
+                var bCopyXy = MakeMiniBtn(L("📋 复制闲鱼链接", "📋 Copy Link"), new Point(308, 104), 138);
+                bCopyXy.Height = 38;
+                bCopyXy.Click += (s, e) => { try { Clipboard.SetText(xianyuUrl); } catch { } SetStatus(L("✓ 已复制闲鱼支持链接", "✓ Goofish link copied"), C_ACCENT); };
 
-                var bKofi = MakeMiniBtn("☕ Ko-fi (Global)", new Point(22, 156), 202);
-                bKofi.Height = 36; bKofi.BackColor = Color.FromArgb(22, 38, 48); bKofi.ForeColor = Color.FromArgb(56, 189, 248); bKofi.FlatAppearance.BorderColor = Color.FromArgb(56, 189, 248);
-                bKofi.Click += (s, e) => openUrl(kofiUrl);
+                var bXyHome = MakeMiniBtn(L("🏠 作者闲鱼主页（备用）", "🏠 Author Goofish Profile"), new Point(22, 150), 206);
+                bXyHome.Height = 34;
+                bXyHome.Click += (s, e) => openUrl(xianyuHome);
 
-                var bGh = MakeMiniBtn("♡ GitHub Sponsors", new Point(236, 156), 202);
-                bGh.Height = 36; bGh.BackColor = Color.FromArgb(44, 24, 38); bGh.ForeColor = Color.FromArgb(244, 114, 182); bGh.FlatAppearance.BorderColor = Color.FromArgb(190, 68, 128);
+                var bGh = MakeMiniBtn(L("⭐ GitHub 开源仓库", "⭐ GitHub Repository"), new Point(238, 150), 208);
+                bGh.Height = 34; bGh.ForeColor = Color.FromArgb(56, 189, 248); bGh.FlatAppearance.BorderColor = Color.FromArgb(56, 189, 248);
                 bGh.Click += (s, e) => openUrl(ghUrl);
 
-                dlg.Controls.AddRange(new Control[] { lblH, lblDesc, bXy, bAf, bKofi, bGh });
+                var bQq = MakeMiniBtn(L("💬 复制官方 QQ 交流群：572340722（更新日志 & 反馈）", "💬 Copy QQ Group: 572340722 (Changelog & Feedback)"), new Point(22, 192), 424);
+                bQq.Height = 34; bQq.ForeColor = C_ACCENT; bQq.FlatAppearance.BorderColor = C_ACCENT;
+                bQq.Click += (s, e) => { try { Clipboard.SetText(ErrorReporter.QQ_GROUP); } catch { } SetStatus(L("✓ 已复制 QQ 群号：572340722", "✓ Copied QQ Group: 572340722"), C_ACCENT); };
+
+                var txtUrl = new TextBox
+                {
+                    Text = xianyuUrl, ReadOnly = true, Location = new Point(22, 234), Size = new Size(424, 22),
+                    BackColor = C_INPUT, ForeColor = C_MUTED, BorderStyle = BorderStyle.FixedSingle, Font = new Font("Consolas", 8.2f)
+                };
+
+                dlg.Controls.AddRange(new Control[] { lblH, lblDesc, bXy, bCopyXy, bXyHome, bGh, bQq, txtUrl });
 
                 if (hasQr)
                 {
-                    int qx = 46;
+                    int qx = 50;
                     if (wxImg != null)
                     {
-                        var pb = new PictureBox { Location = new Point(qx, 208), Size = new Size(168, 168), SizeMode = PictureBoxSizeMode.Zoom, ImageLocation = wxImg, BackColor = Color.White };
-                        var lb = new Label { Text = L("微信赞赏", "WeChat Pay"), Location = new Point(qx, 382), Size = new Size(168, 20), TextAlign = ContentAlignment.MiddleCenter, ForeColor = C_ACCENT };
+                        var pb = new PictureBox { Location = new Point(qx, 266), Size = new Size(164, 164), SizeMode = PictureBoxSizeMode.Zoom, ImageLocation = wxImg, BackColor = Color.White };
+                        var lb = new Label { Text = L("微信赞赏", "WeChat Pay"), Location = new Point(qx, 434), Size = new Size(164, 18), TextAlign = ContentAlignment.MiddleCenter, ForeColor = C_ACCENT };
                         dlg.Controls.AddRange(new Control[] { pb, lb });
                         qx += 200;
                     }
                     if (aliImg != null)
                     {
-                        var pb = new PictureBox { Location = new Point(qx, 208), Size = new Size(168, 168), SizeMode = PictureBoxSizeMode.Zoom, ImageLocation = aliImg, BackColor = Color.White };
-                        var lb = new Label { Text = L("支付宝赞赏", "Alipay"), Location = new Point(qx, 382), Size = new Size(168, 20), TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.FromArgb(56, 189, 248) };
+                        var pb = new PictureBox { Location = new Point(qx, 266), Size = new Size(164, 164), SizeMode = PictureBoxSizeMode.Zoom, ImageLocation = aliImg, BackColor = Color.White };
+                        var lb = new Label { Text = L("支付宝赞赏", "Alipay"), Location = new Point(qx, 434), Size = new Size(164, 18), TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.FromArgb(56, 189, 248) };
                         dlg.Controls.AddRange(new Control[] { pb, lb });
                     }
                 }
-                else
-                {
-                    dlg.Controls.Add(new Label
-                    {
-                        Text = L("提示：在程序同级放入 sponsor_links.txt（含 xianyu=...）或收款码图片，\n即可自动显示你自己的闲鱼链接与赞赏二维码。",
-                                 "Tip: Place sponsor_links.txt or donate_wechat.png / donate_alipay.png\nnext to the executable to customize your links & QR codes."),
-                        Location = new Point(22, 206), Size = new Size(416, 38),
-                        Font = new Font("Microsoft YaHei UI", 8.0f), ForeColor = Color.FromArgb(110, 124, 140)
-                    });
-                }
 
-                var btnClose = MakeMiniBtn(L("关闭", "Close"), new Point(350, dlg.ClientSize.Height - 44), 88);
+                var btnClose = MakeMiniBtn(L("关闭", "Close"), new Point(358, dlg.ClientSize.Height - 42), 88);
                 btnClose.Click += (s, e) => dlg.Close();
                 dlg.Controls.Add(btnClose);
                 dlg.ShowDialog(this);
@@ -2005,6 +2018,8 @@ namespace ViperConfig4
         {
             _lblStatus.Text = msg;
             _lblStatus.ForeColor = color;
+            if (color == C_ERR) ErrorReporter.Log("ERR", msg);
+            else if (color == C_WARN) ErrorReporter.Log("WARN", msg);
         }
 
         void RefreshDevices(bool autoSelect)

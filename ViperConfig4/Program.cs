@@ -52,6 +52,7 @@ namespace ViperConfig4
             if (selftest) return RunSelfTest(zh);
             if (!string.IsNullOrEmpty(shotDir)) return CaptureScreenshots(shotDir, zh);
 
+            ErrorReporter.InstallGlobalHandlers(zh);
             Application.AddMessageFilter(new WheelGuardFilter());
             Application.Run(new MainForm(preview, zh));
             return 0;

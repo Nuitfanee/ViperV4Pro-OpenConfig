@@ -25,6 +25,7 @@ namespace ViperConfig4
     {
         static readonly Color C_CYAN = Color.FromArgb(56, 189, 248);
         static readonly Color C_AMBER = Color.FromArgb(255, 183, 77);
+        Button _btnBugReport;
 
         // === 6 键板载定义控件 ===
         ComboBox[] _cmbBtnCat = new ComboBox[6];
@@ -182,6 +183,12 @@ namespace ViperConfig4
 
         void InitKeysAndMacrosLifecycle()
         {
+            ErrorReporter.SetContextProvider(() =>
+            {
+                if (_snap == null) return "Device      : <null>";
+                return string.Format("Connected   : {0}\nPID         : 0x{1:X4}\nFirmware    : {2}\nLivehook    : {3}\nPollingHz   : {4}\nLanguage    : {5}\nTabIndex    : {6}\nMacrosON    : {7} (count={8})",
+                    _snap.Connected, _snap.Pid, _snap.FirmwareVersion ?? "-", _snap.HookActive, _snap.PollingRateHz, _zh ? "zh" : "en", _currentTab, _macroEngine.Enabled, _macroEngine.Macros.Count);
+            });
             _macroEngine.LoadFromDefault();
             _macroEngine.StatusChanged += msg =>
             {
